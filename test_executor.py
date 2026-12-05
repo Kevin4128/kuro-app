@@ -184,6 +184,18 @@ async def household_checks(tools):
     assert hh.read_session(hh.make_session(mom['id'], now=time.time() - 31 * 86400)) is None
     assert hh.resolve(' MUM ')['name'] == 'Mom' and hh.resolve('dad') is None
 
+    # A time with no steps becomes a reminder sent to the person asking.
+    raw = {'reply': 'I will remind you at 2 pm.', 'repeat': False, 'plan': [], 'on_found': [], 'on_not_found': [],
+           'schedule': {'at': '2026-12-06T14:00:00', 'daily': False}}
+    fixed = app.finish_plan(raw, kevin, [{'role': 'user', 'content': 'remind me to buy milk at 2pm'}])
+    search = {**raw, 'schedule': {'at': '', 'daily': False}, 'plan': [{'tool': 'find_person', 'args_json': '{"name": "mother"}', 'note': '', 'stop_if_success': True}]}
+    hh.update_user(mom['id'], {'face_name': 'Mom Lee'})
+    searched = app.finish_plan(search, kevin, [])['plan']  # rebuilt: every room, usual room first, enrolled name
+    assert [s['args'].get('region') for s in searched[::2]][0] == 'Bedroom' and len(searched) == 2 * len(app.REGIONS.split(','))
+    assert {s['args']['name'] for s in searched[1::2]} == {'Mom Lee'} and all(s['stop_if_success'] for s in searched[1::2])
+    hh.update_user(mom['id'], {'face_name': 'Mom'})
+    assert fixed['plan'][0]['tool'] == 'send_to_user' and fixed['plan'][0]['args'] == {'person': 'Kevin', 'message': 'Reminder: remind me to buy milk at 2pm'}
+
     # The planner is told who is asking and who lives here.
     prompt = app.system_prompt(tools, kevin)
     assert 'talking with Kevin' in prompt and '- Mom | mum, mother | Bedroom | Mom' in prompt, prompt[-600:]
@@ -234,7 +246,15 @@ async def household_checks(tools):
     # Mom not at home: Kevin hears where Kuro looked.
     mock_robot.PEOPLE['Mom'] = 'Entrance'
     await app.run_reminder(hh.reminders()[0], now=datetime.fromisoformat(hh.reminders()[0]['at']))
-    assert 'Could not find them (looked in Kitchen, Bedroom)' in hh.inbox(kevin['id'])[-1]['text'], hh.inbox(kevin['id'])[-1]
+    assert 'Could not find Mom at home (looked in Kitchen, Bedroom).' in hh.inbox(kevin['id'])[-1]['text'], hh.inbox(kevin['id'])[-1]
+    # ...and with a fallback, the message goes to her phone instead.
+    before = len(hh.inbox(mom['id']))
+    fallback = {**plan, 'schedule': {'at': '', 'daily': False},
+                'on_not_found': [step('send_to_user', {'person': 'Mom', 'message': 'Kevin reminds you to take your meds'})]}
+    events = await collect(tools, app.validate_plan(tools, fallback))
+    assert ('not_found', {}) in events and events[-1][1]['ok'] and len(hh.inbox(mom['id'])) == before + 1, events[-3:]
+    results = [(p['index'], p) for e, p in events if e == 'result']
+    assert app.summarize_run(app.validate_plan(tools, fallback), results, 'done').endswith('so it was sent to their phone instead.')
     # Kuro was off for hours: reported as missed, not run late.
     hh.remove_reminder(hh.reminders()[0]['id'])
     late = hh.add_reminder(kevin['id'], 'late one', plan, (datetime.now() + timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M'), False)

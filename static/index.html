@@ -319,7 +319,6 @@ dialog { position: relative; }
   .task { margin-left: -44px; }  /* full width under the small face */
   .hint { display: none; }
   .hint-row { margin-top: 0; }
-  .composer:focus-within .hint-row { display: none; }
   textarea { font-size: 16px; }
   .go-confirm span { flex-basis: 100%; }
 }
@@ -616,6 +615,8 @@ function renderTask(m) {
   };
   card.append(list(m.plan.plan, 0));
   if (m.plan.on_found.length) card.append(el('div', 'sub', 'When found'), list(m.plan.on_found, m.plan.plan.length));
+  const notFound = m.plan.on_not_found || [];
+  if (notFound.length) card.append(el('div', 'sub', 'If not found'), list(notFound, m.plan.plan.length + m.plan.on_found.length));
   if (m.awaiting) {
     const actions = el('div', 'task-actions');
     const go = el('button', 'btn btn--primary', when ? 'Schedule' : 'Run task'); go.type = 'button'; go.disabled = busy; go.onclick = () => runTask(m);
@@ -656,7 +657,7 @@ function render() {
 // What the planner sees of a past assistant turn: its reply plus step outcomes.
 function asText(m) {
   if (!m.plan) return m.error || '';
-  const all = [...m.plan.plan, ...m.plan.on_found];
+  const all = [...m.plan.plan, ...m.plan.on_found, ...(m.plan.on_not_found || [])];
   const lines = all.map((s, i) => { const st = m.steps[i] || {}; return st.result ? `${s.tool}: ${st.status} ${summarize(st.result).slice(0, 200)}` : null; }).filter(Boolean);
   return m.plan.reply + (lines.length ? '\n[Task results]\n' + lines.join('\n') : '') + (m.outcome ? `\n[Outcome: ${m.outcome}]` : '');
 }
@@ -693,10 +694,15 @@ function cancelTask(m) {
   setMood('idle'); save(); render();
 }
 
+let current = null;  // the request in flight, so Stop can cancel it
+const PLAN_WAIT_MS = 90000;  // the server gives up on OpenAI after 60 s; this covers a dropped connection
 async function stream(m, url, body) {
   setBusy(true); render();
+  const controller = new AbortController();
+  current = { controller, m, stopped: false };
+  let planTimer = setTimeout(() => { current.timedOut = true; controller.abort(); }, PLAN_WAIT_MS);
   try {
-    const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal });
     if (resp.status === 401) { showSignin(); throw new Error('please sign in again'); }
     const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';
@@ -709,11 +715,17 @@ async function stream(m, url, body) {
         const chunk = buf.slice(0, cut); buf = buf.slice(cut + 2);
         const event = (chunk.match(/^event: (.*)$/m) || [])[1];
         const data = JSON.parse((chunk.match(/^data: (.*)$/m) || [, '{}'])[1]);
+        if (planTimer && (event === 'plan' || event === 'step' || event === 'scheduled')) { clearTimeout(planTimer); planTimer = null; }
         handle(m, event, data);
         render();
       }
     }
-  } catch (e) { m.error = 'Lost the connection to Kuro: ' + e.message; }
+  } catch (e) {
+    if (current.stopped) { if (!m.plan) m.error = 'Stopped before Kuro answered.'; m.outcome = 'Stopped by you'; }
+    else if (current.timedOut) m.error = 'Kuro took too long to answer. Check the connection and try again.';
+    else m.error = 'Lost the connection to Kuro: ' + e.message;
+  }
+  clearTimeout(planTimer); current = null;
   if (!m.outcome) m.outcome = m.error ? 'Error' : 'Complete';
   setBusy(false);
   if (m.awaiting) setMood('needs-input');
@@ -725,7 +737,7 @@ async function stream(m, url, body) {
 
 function handle(m, event, d) {
   const st = i => (m.steps[i] ||= {});
-  const all = m.plan ? [...m.plan.plan, ...m.plan.on_found] : [];
+  const all = m.plan ? [...m.plan.plan, ...m.plan.on_found, ...(m.plan.on_not_found || [])] : [];
   if (event === 'plan') { m.plan = d; if (!d.plan.length) m.outcome = 'Answered'; setMood('speaking', d.plan.length ? 0 : 2500); }
   else if (event === 'awaiting_approval') { m.awaiting = true; m.outcome = 'Waiting for your OK'; }
   else if (event === 'scheduled') { m.outcome = 'Scheduled · ' + whenText(d.at, d.daily); loadReminders(); }
@@ -739,6 +751,7 @@ function handle(m, event, d) {
   }
   else if (event === 'loop') { m.steps = {}; m.loops = (m.loops || 0) + 1; }
   else if (event === 'found') m.outcome = 'Found it';
+  else if (event === 'not_found') m.outcome = 'Not found at home';
   else if (event === 'failed') m.outcome = 'Stopped: a step failed';
   else if (event === 'stopped') { st(d.index).status = 'stopped'; m.outcome = 'Stopped by you'; }
   else if (event === 'error') m.error = d.message;
@@ -750,7 +763,11 @@ input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefaul
 input.oninput = () => { input.style.height = ''; input.style.height = input.scrollHeight + 'px'; };
 input.onfocus = () => { if (!busy && (mood === 'idle' || mood === 'sleeping')) setMood('needs-input'); };
 input.onblur = () => { if (!busy && mood === 'needs-input') setMood('idle'); };
-stopBtn.onclick = () => fetch('api/stop', { method: 'POST' });
+stopBtn.onclick = () => {
+  fetch('api/stop', { method: 'POST' });  // halts the robot
+  if (current && !current.m.plan) { current.stopped = true; current.controller.abort(); }  // still thinking: give up waiting
+  else if (current) setTimeout(() => { if (current) { current.stopped = true; current.controller.abort(); } }, 4000);  // robot didn't confirm in time
+};
 $('#new').onclick = () => {
   if (busy) return;
   history = []; save(); render(); loadServers(); setMood('idle');
@@ -952,7 +969,7 @@ function renderSystems() {
   let lastError = null;  // newest failed step in this chat
   for (const m of history) {
     if (m.error) lastError = m.error;
-    if (m.plan) [...m.plan.plan, ...m.plan.on_found].forEach((s, i) => { const r = (m.steps || {})[i]; if (r && r.status === 'failed' && r.result) lastError = `${s.tool}: ${summarize(r.result).slice(0, 160)}`; });
+    if (m.plan) [...m.plan.plan, ...m.plan.on_found, ...(m.plan.on_not_found || [])].forEach((s, i) => { const r = (m.steps || {})[i]; if (r && r.status === 'failed' && r.result) lastError = `${s.tool}: ${summarize(r.result).slice(0, 160)}`; });
   }
   const li = el('li'); li.append(el('span', 'dot' + (lastError ? '' : ' on')), el('span', null, 'Last error'), el('small', null, lastError ? '' : 'None'));
   ul.append(li);

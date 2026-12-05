@@ -97,7 +97,8 @@ def send_to_user(person, text):
     user, sender = hh.resolve(person), SENDER.get()
     if not user:
         return {'ok': False, 'data': None, 'text': f'No household member called {person!r}.', 'images': []}
-    broadcast(hh.add_message(text, to=user['id'], from_name=sender['name'] if sender else 'Kuro'))
+    own = sender and sender['id'] == user['id']  # a reminder to yourself comes from Kuro
+    broadcast(hh.add_message(text, to=user['id'], from_name=sender['name'] if sender and not own else 'Kuro'))
     return {'ok': True, 'data': None, 'text': f'Sent to {user["name"]}.', 'images': []}
 
 
@@ -205,7 +206,8 @@ async def until_stopped(coro):
 
 async def execute(tools, plan):
     """Yield (event, payload). Steps run in order; a failing step ends the run unless stop_if_success
-    (search step: failure means 'not here', success jumps to on_found). repeat loops until Stop."""
+    (search step: failure means 'not here', success jumps to on_found; if every search step misses, on_not_found
+    runs). repeat loops until Stop."""
     async def run(steps, offset):
         for i, step in enumerate(steps, offset):
             yield 'step', {'index': i}
@@ -222,7 +224,8 @@ async def execute(tools, plan):
                 yield 'failed', {'index': i}
                 return
 
-    steps, on_found = plan['plan'], plan.get('on_found', [])
+    steps, on_found, on_not_found = plan['plan'], plan.get('on_found', []), plan.get('on_not_found', [])
+    searching = any(s.get('stop_if_success') for s in steps)
     while True:
         outcome = 'done'
         async for event, payload in run(steps, 0):
@@ -231,6 +234,11 @@ async def execute(tools, plan):
             yield event, payload
         if outcome == 'found':
             async for event, payload in run(on_found, len(steps)):
+                yield event, payload
+            return
+        if outcome == 'done' and searching and on_not_found:
+            yield 'not_found', {}
+            async for event, payload in run(on_not_found, len(steps) + len(on_found)):
                 yield event, payload
             return
         if outcome != 'done' or not plan.get('repeat') or not steps:
@@ -245,13 +253,15 @@ STEP_SCHEMA = {'type': 'object', 'additionalProperties': False,
                               'note': {'type': 'string', 'description': 'short human label for this step'},
                               'stop_if_success': {'type': 'boolean'}}}
 SCHEDULE_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['at', 'daily'],
-                   'properties': {'at': {'type': 'string', 'description': 'local time YYYY-MM-DDTHH:MM, or "" to run now'},
+                   'properties': {'at': {'type': 'string', 'description': 'local time YYYY-MM-DDTHH:MM:SS, or "" to run now'},
                                   'daily': {'type': 'boolean'}}}
 PLAN_SCHEMA = {'name': 'kuro_task', 'strict': True, 'schema': {
-    'type': 'object', 'additionalProperties': False, 'required': ['reply', 'plan', 'on_found', 'repeat', 'schedule'],
+    'type': 'object', 'additionalProperties': False,
+    'required': ['reply', 'plan', 'on_found', 'on_not_found', 'repeat', 'schedule'],
     'properties': {'reply': {'type': 'string'}, 'repeat': {'type': 'boolean'}, 'schedule': SCHEDULE_SCHEMA,
                    'plan': {'type': 'array', 'items': STEP_SCHEMA},
-                   'on_found': {'type': 'array', 'items': STEP_SCHEMA}}}}
+                   'on_found': {'type': 'array', 'items': STEP_SCHEMA},
+                   'on_not_found': {'type': 'array', 'items': STEP_SCHEMA}}}}
 
 SYSTEM = """You are Kuro, the Black Ping team's domestic mobile manipulator robot (RoboCup@Home).
 Users chat with you in plain words. Turn each request into a task plan using ONLY the tools below,
@@ -281,15 +291,21 @@ People:
 You are talking with {user}. Now it is {now} (local time).
 Household members (name | also called | usual room | name in face recognition):
 {household}
-- Telling or reminding a household member AT HOME (e.g. "remind Mom to take her meds"): for each room,
-  starting with their usual room, navigate_to_region then find_person with their face-recognition name
-  and stop_if_success=true. on_found: message_person addressed to them that names who sent it, e.g.
-  "Hi Mom, {user} reminds you to take your meds." with wait_for_reply=true.
-- Messaging a household member who is AWAY or on their phone ("tell Kevin dinner is ready", "remind
-  Kevin to buy milk before he comes home"): send_to_user, right away (no robot motion).
-- schedule: for "at 8 pm", "in 10 minutes", "tomorrow morning" set schedule.at to that local time
-  (YYYY-MM-DDTHH:MM); daily=true for "every day". Otherwise at="" and daily=false. The plan then runs
-  at that time; say the time in reply.
+- Reminding or messaging YOURSELF ("remind me to buy milk at 2 pm", "remind me in 10 seconds"):
+  one send_to_user step with person={user} and the reminder text, e.g. "Reminder: buy milk". No robot motion.
+- Telling or reminding ANOTHER household member (e.g. "remind Mom to take her meds"): look for them at home
+  first. Search EVERY region: their usual room first (if known), then all the other regions, each as
+  navigate_to_region then find_person with stop_if_success=true. find_person's name is their name in face
+  recognition exactly as listed above, and address them by their household name. on_found: message_person addressed to them that names who
+  sent it, e.g. "Hi Mom, {user} reminds you to take your meds." with wait_for_reply=true.
+  on_not_found: send_to_user to them with the same message, so it reaches their phone instead.
+- Only when the user says the person is away or not home ("before he comes home", "he's at work"):
+  skip the search and just send_to_user.
+- on_not_found is only for a search that may miss; leave it empty otherwise.
+- schedule: for "at 8 pm", "in 10 minutes", "in 30 seconds", "tomorrow morning" set schedule.at to that
+  local time (YYYY-MM-DDTHH:MM:SS, worked out from the current time); daily=true for "every day". Otherwise
+  at="" and daily=false. The plan then runs at that time; say the time in reply. A scheduled request
+  still needs its steps in plan (a reminder is a send_to_user or message_person step).
 - If a person isn't in the household list, ask who they mean (empty plan)."""
 
 
@@ -305,21 +321,53 @@ def household_digest():
 
 def system_prompt(tools, user):
     return SYSTEM.format(regions=REGIONS, tools=tool_digest(tools) or '(robot offline: no tools)', user=user['name'],
-                         now=datetime.now().strftime('%A %Y-%m-%d %H:%M'), household=household_digest())
+                         now=datetime.now().strftime('%A %Y-%m-%d %H:%M:%S'), household=household_digest())
+
+
+PLAN_TIMEOUT_S = 60  # a stuck OpenAI call becomes an error message instead of endless "Thinking"
 
 
 async def make_plan(tools, messages, user):
-    client = AsyncOpenAI()
+    client = AsyncOpenAI(timeout=PLAN_TIMEOUT_S, max_retries=1)
     system = system_prompt(tools, user)
     response = await client.chat.completions.create(
         model=MODEL, messages=[{'role': 'system', 'content': system}, *messages],
         response_format={'type': 'json_schema', 'json_schema': PLAN_SCHEMA})
-    plan = json.loads(response.choices[0].message.content)
-    for step in plan['plan'] + plan['on_found']:
+    return finish_plan(json.loads(response.choices[0].message.content), user, messages)
+
+
+def search_home(plan):
+    """A plan that looks for a person is rebuilt here instead of trusting the model: every region, their usual
+    room first, find_person with the name they are enrolled under in face recognition."""
+    steps = plan['plan']
+    searches = [s for s in steps if s['tool'] == 'find_person']
+    if not searches or any(s['tool'] not in ('navigate_to_region', 'find_person') for s in steps):
+        return
+    names = [s['args'].get('name') for s in searches] + [s['args'].get('person') for s in plan['on_found'] + plan['on_not_found']
+                                                         if s['tool'] == SEND_TOOL.name]
+    person = next((p for p in map(hh.resolve, names) if p), None)
+    face = (person.get('face_name') or person['name']) if person else searches[0]['args'].get('name')
+    rooms = [r.strip() for r in REGIONS.split(',') if r.strip()]
+    if person and person.get('room') in rooms:
+        rooms.insert(0, rooms.pop(rooms.index(person['room'])))
+    who = person['name'] if person else face
+    plan['plan'] = [step for room in rooms for step in (
+        {'tool': 'navigate_to_region', 'args': {'region': room}, 'note': f'Go to {room.replace("_", " ")}', 'stop_if_success': False},
+        {'tool': 'find_person', 'args': {'name': face}, 'note': f'Look for {who}', 'stop_if_success': True})]
+
+
+def finish_plan(plan, user, messages):
+    for step in plan['plan'] + plan['on_found'] + plan['on_not_found']:
         try:
             step['args'] = json.loads(step.pop('args_json') or '{}')
         except json.JSONDecodeError:
             step['args'] = {}
+    search_home(plan)
+    if plan['schedule']['at'] and not plan['plan']:
+        # A time with nothing to do: the planner meant a reminder for the person asking.
+        request = next((m['content'] for m in reversed(messages) if m['role'] == 'user'), '')
+        plan['plan'] = [{'tool': SEND_TOOL.name, 'args': {'person': user['name'], 'message': 'Reminder: ' + request},
+                         'note': 'Send you the reminder', 'stop_if_success': False}]
     return plan
 
 
@@ -343,9 +391,9 @@ def log(kind, **data):
 def validate_plan(tools, plan):
     """A plan coming back from the browser: known tools, object args, sane size. Returns a clean copy."""
     schedule = plan.get('schedule') or {}
-    clean = {'reply': str(plan.get('reply', '')), 'repeat': bool(plan.get('repeat')), 'plan': [], 'on_found': [],
+    clean = {'reply': str(plan.get('reply', '')), 'repeat': bool(plan.get('repeat')), 'plan': [], 'on_found': [], 'on_not_found': [],
              'schedule': {'at': str(schedule.get('at') or ''), 'daily': bool(schedule.get('daily'))}}
-    for key in ('plan', 'on_found'):
+    for key in ('plan', 'on_found', 'on_not_found'):
         steps = plan.get(key) or []
         if not isinstance(steps, list):
             raise ValueError(f'{key} must be a list')
@@ -356,7 +404,7 @@ def validate_plan(tools, plan):
                 raise ValueError(f'Arguments for {step["tool"]} must be an object')
             clean[key].append({'tool': step['tool'], 'args': step.get('args', {}), 'note': str(step.get('note', ''))[:200],
                                'stop_if_success': bool(step.get('stop_if_success'))})
-    if len(clean['plan']) + len(clean['on_found']) > MAX_STEPS:
+    if len(clean['plan']) + len(clean['on_found']) + len(clean['on_not_found']) > MAX_STEPS:
         raise ValueError(f'A plan may have at most {MAX_STEPS} steps')
     return clean
 
@@ -369,7 +417,7 @@ async def run_plan(tools, plan, request_text='', user=None):
         who = user['name'] if user else None
         log('run', request=request_text, user=who, plan=plan)
         outcome = 'done'
-        steps = plan['plan'] + plan['on_found']
+        steps = plan['plan'] + plan['on_found'] + plan.get('on_not_found', [])
         async for event, payload in execute(tools, plan):
             if event == 'result':
                 log('result', tool=steps[payload['index']]['tool'], **{k: v for k, v in payload.items() if k != 'data'})
@@ -767,7 +815,7 @@ async def cancel_reminder(reminder_id: str, request: Request):
 
 def summarize_run(plan, results, outcome):
     """One line for the owner's inbox: what happened, using the last useful results."""
-    steps = plan['plan'] + plan['on_found']
+    steps = plan['plan'] + plan['on_found'] + plan.get('on_not_found', [])
     who = next((s['args'].get('name') for s in steps if s['tool'] == 'find_person'), None) or 'They'
     said = [f'{who} replied: "{r["text"][7:]}"' if r['text'].startswith('Reply: ') else r['text']
             for i, r in results if steps[i]['tool'] in ('message_person', 'send_to_user')]
@@ -777,7 +825,11 @@ def summarize_run(plan, results, outcome):
         return 'Done.'
     searched = [steps[i]['args'].get('region') for i, r in results if steps[i]['tool'] == 'navigate_to_region' and r['ok']]
     if outcome == 'done' and any(s.get('stop_if_success') for s in steps):  # every search step missed
-        return 'Could not find them' + (f' (looked in {", ".join(searched)})' if searched else '') + '.'
+        missed = f'Could not find {who.lower() if who == "They" else who} at home' + (f' (looked in {", ".join(searched)})' if searched else '')
+        fallback = [r for i, r in results if i >= len(plan['plan']) + len(plan['on_found'])]
+        if fallback and all(r['ok'] for r in fallback):
+            return missed + ', so it was sent to their phone instead.'
+        return missed + '.'
     if outcome == 'done':
         return said[-1] if said else 'Done.'
     last = results[-1][1]['text'] if results else 'nothing ran'
@@ -800,6 +852,11 @@ async def run_reminder(reminder, now=None):
                     results.append((payload['index'], payload))
                 elif event in ('found', 'failed', 'stopped'):
                     outcome = event
+            steps = plan['plan'] + plan['on_found'] + plan['on_not_found']
+            if results and all(r['ok'] and steps[i]['tool'] == SEND_TOOL.name and hh.resolve(steps[i]['args'].get('person')) == owner
+                               for i, r in results):
+                hh.finish(reminder, now)  # a reminder to yourself already arrived; no "it was sent" note
+                return
             text = f'Reminder "{reminder["request"]}": {summarize_run(plan, results, outcome)}'
         except Exception as exc:
             text = f'Reminder "{reminder["request"]}" could not run: {exc}'
@@ -816,7 +873,7 @@ async def reminder_loop():
             except Exception as exc:  # one broken reminder must not stop the others
                 print('Reminder failed:', exc)
                 hh.finish(reminder)
-        await asyncio.sleep(20)
+        await asyncio.sleep(5)
 
 
 @app.on_event('startup')

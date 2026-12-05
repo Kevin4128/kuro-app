@@ -206,10 +206,10 @@ def reminders():
 
 def add_reminder(owner, request, plan, at, daily):
     when = datetime.fromisoformat(at)  # local time 'YYYY-MM-DDTHH:MM'
-    if not daily and when < datetime.now() - timedelta(minutes=1):
+    if not daily and when < datetime.now() - timedelta(seconds=30):
         raise ValueError(f'{at} has already passed.')
     reminder = {'id': uuid.uuid4().hex[:12], 'owner': owner, 'request': request, 'plan': plan,
-                'at': when.isoformat(timespec='minutes'), 'daily': bool(daily)}
+                'at': when.isoformat(timespec='seconds'), 'daily': bool(daily)}
     _save('reminders.json', reminders() + [reminder])
     return reminder
 
@@ -231,5 +231,5 @@ def finish(reminder, now=None):
         nxt = datetime.fromisoformat(reminder['at'])
         while nxt <= now:
             nxt += timedelta(days=1)
-        rest.append({**reminder, 'at': nxt.isoformat(timespec='minutes')})
+        rest.append({**reminder, 'at': nxt.isoformat(timespec='seconds')})
     _save('reminders.json', rest)
