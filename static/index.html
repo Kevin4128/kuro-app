@@ -265,6 +265,8 @@ body.status-open #chat, body.status-open .composer { display: none; }
 .card h3 { font: 600 17px Fredoka, sans-serif; margin: 0 0 var(--s3); }
 .map-wrap { position: relative; background: var(--surface-2); border-radius: var(--r-sm); overflow: hidden; }
 #map { display: block; width: 100%; height: auto; cursor: crosshair; }
+.map-hint { position: absolute; left: var(--s3); bottom: var(--s3); margin: 0; padding: var(--s1) var(--s3); border-radius: 999px;
+  background: #ffffffe6; color: var(--ink); font-size: 12.5px; box-shadow: var(--shadow); }
 .map-empty { margin: 0; padding: var(--s6) var(--s4); text-align: center; color: var(--muted); font-size: 13.5px; }
 .map-empty code { display: block; margin-top: var(--s2); font-size: 12px; word-break: break-all; }
 .go-list { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
@@ -384,7 +386,8 @@ textarea:focus-visible { outline: none; }  /* the box around it shows focus */
       <article class="card map-card" aria-labelledby="map-title">
         <h3 id="map-title">Map</h3>
         <div class="map-wrap"><canvas id="map" aria-label="Map of the arena with Kuro's position and the waypoints"></canvas>
-          <p class="map-empty" id="map-empty" hidden></p></div>
+          <p class="map-empty" id="map-empty" hidden></p>
+          <p class="map-hint" id="map-hint" hidden>Waiting for Kuro's position. Set it with 2D Pose Estimate in RViz.</p></div>
         <div class="go-confirm" id="go-confirm" hidden></div>
         <div class="go-list" id="go-list" aria-label="Drive Kuro to a waypoint"></div>
       </article>
@@ -820,7 +823,7 @@ function openStatus() {
   if (document.body.classList.contains('menu-open')) menu.click();
   $('#close-status').focus();
   renderSystems(); loadTasks(); loadServers();
-  if (!mapInfo) loadMap();
+  loadMap();  // every time, so a new map shows without reloading the page
   pollRobot();
 }
 function closeStatus() {
@@ -852,9 +855,14 @@ function parsePgm(buf) {
 async function loadMap() {
   const note = $('#map-empty');
   try {
-    mapInfo = await (await fetch('api/map')).json();
-    if (mapInfo.available && mapInfo.has_image) mapImage = parsePgm(await (await fetch('api/map.pgm')).arrayBuffer());
+    mapInfo = await (await fetch('api/map', { cache: 'no-cache' })).json();
+    mapImage = null;
+    if (mapInfo.available && mapInfo.has_image) {
+      const r = await fetch('api/map-image', { cache: 'no-cache' });
+      mapImage = r.headers.get('content-type').includes('png') ? await createImageBitmap(await r.blob()) : parsePgm(await r.arrayBuffer());
+    }
   } catch (e) { mapInfo = { available: false, error: e.message }; }
+  mapCanvas.hidden = !mapImage; note.hidden = !!mapImage;
   if (!mapImage) {
     mapCanvas.hidden = true; note.hidden = false;
     note.textContent = mapInfo.error ? 'Could not load the map: ' + mapInfo.error : 'No map copied yet. Put map.yaml, map.pgm and waypoints.xml from robot-base ~/maps into kuro-chat/maps/.';
@@ -877,7 +885,7 @@ function drawMap() {
   const dpr = window.devicePixelRatio || 1, w = mapCanvas.clientWidth || 600;
   mapCanvas.width = w * dpr; mapCanvas.height = w * dpr * mapImage.height / mapImage.width;
   const g = mapCanvas.getContext('2d');
-  g.imageSmoothingEnabled = false;
+  g.imageSmoothingEnabled = !(mapImage instanceof HTMLCanvasElement);  // keep the raw pgm's cells crisp
   g.drawImage(mapImage, 0, 0, mapCanvas.width, mapCanvas.height);
   g.font = `600 ${12 * dpr}px Inter, sans-serif`; g.textAlign = 'center';
   for (const wp of mapInfo.waypoints || []) {
@@ -1006,6 +1014,7 @@ async function pollRobot() {
       try {
         const r = await (await fetch('api/robot')).json();
         lastRobot = r; robotPose = r.pose; showPose(r.pose); renderKuro(r); drawMap(); renderSystems();
+        $('#map-hint').hidden = !!(r.pose && typeof r.pose.x === 'number') || !mapImage;
       } catch { renderKuro(null); }
     }
     await new Promise(ok => setTimeout(ok, 1000));

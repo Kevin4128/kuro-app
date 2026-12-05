@@ -589,12 +589,14 @@ async def map_info():
             'waypoints': found['waypoints'], 'has_image': found['image'].is_file()}
 
 
-@api.get('/api/map.pgm')
+@api.get('/api/map-image')
 async def map_image():
+    """The Nav2 pgm, or the drawn map.png from cute_map.py; no-cache so a new map shows on the next open."""
     found = read_map()
     if not found or not found['image'].is_file():
         return Response(status_code=404)
-    return FileResponse(found['image'], media_type='image/x-portable-graymap')
+    kind = 'image/png' if found['image'].suffix == '.png' else 'image/x-portable-graymap'
+    return FileResponse(found['image'], media_type=kind, headers={'Cache-Control': 'no-cache'})
 
 
 @api.get('/api/tasks')
