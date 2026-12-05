@@ -143,6 +143,19 @@ def check_pin(user_id, pin, now=None):
     return None, 'Wrong PIN.' if count < MAX_TRIES else 'Too many wrong PINs. Try again in 5 min.'
 
 
+def setup_code():
+    """A one-time code for creating the first admin, shown only on the server's console and in data/setup-code,
+    so a public address can't be claimed by whoever finds it first."""
+    path = DATA / 'setup-code'
+    try:
+        return path.read_text().strip()
+    except OSError:
+        DATA.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'{secrets.randbelow(10**6):06d}')
+        path.chmod(0o600)
+        return path.read_text().strip()
+
+
 # --- Sessions: user.expiry.signature, nothing stored server-side ----------------
 def make_session(user_id, now=None):
     expiry = int((now or time.time()) + SESSION_DAYS * 86400)

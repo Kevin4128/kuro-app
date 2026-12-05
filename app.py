@@ -1,6 +1,7 @@
 """Kuro Command Chat: OpenAI turns a chat request into a task plan, then runs it on Kuro's MCP servers."""
 import asyncio
 import contextvars
+import hmac
 import json
 import os
 import time
@@ -55,7 +56,15 @@ RUN_LOCK = asyncio.Lock()  # ponytail: one robot, so runs and reminders queue; n
 SENDER = contextvars.ContextVar('sender', default=None)  # who asked for the run, for send_to_user  # ponytail: one global run; per-user runs if several people drive Kuro at once
 
 # Face agent link: the head long-polls FACE_INBOX and posts messages to /api/face/outbox.
-# ponytail: no auth on face endpoints (LAN/Tailscale only); add a shared token if exposed wider
+# With KURO_FACE_TOKEN set (needed on a public address), the head must send it as X-Kuro-Token.
+FACE_TOKEN = os.getenv('KURO_FACE_TOKEN', '')
+
+
+def require_face(request: Request):
+    if FACE_TOKEN and not hmac.compare_digest(request.headers.get('x-kuro-token', ''), FACE_TOKEN):
+        raise HTTPException(401, 'Robot token required.')
+
+
 FACE_INBOX = asyncio.Queue()
 PENDING = {}         # message id -> Future resolved by the person's spoken reply
 SUBSCRIBERS = set()  # (user id, queue) per open page
@@ -567,7 +576,7 @@ async def transcribe(request: Request):
     return {'text': result.text.strip()}
 
 
-@app.get('/api/face/inbox')
+@app.get('/api/face/inbox', dependencies=[Depends(require_face)])
 async def face_inbox():
     """Long-poll for the robot head: the next message to say aloud, or 204 after 25 s."""
     global face_seen
@@ -584,7 +593,7 @@ async def face_inbox():
         face_seen = time.monotonic()
 
 
-@app.post('/api/face/outbox')
+@app.post('/api/face/outbox', dependencies=[Depends(require_face)])
 async def face_outbox(body: dict):
     """A message from the robot head: a reply to message_person (reply_to) or one the person asked to send."""
     text, reply_to, error = str(body.get('text', '')).strip()[:2000], body.get('reply_to'), bool(body.get('error'))
@@ -650,10 +659,13 @@ async def people():
 async def setup(body: dict):
     if hh.users():
         raise HTTPException(403, 'Kuro is already set up.')
+    if not hmac.compare_digest(str(body.get('code', '')).strip(), hh.setup_code()):
+        raise HTTPException(401, 'Wrong setup code. It is printed in the server log and saved in data/setup-code.')
     try:
         user = hh.add_user(body, admin=True)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    (hh.DATA / 'setup-code').unlink(missing_ok=True)
     log('user_added', user=user['name'], by='setup')
     return login_response(user)
 
@@ -809,6 +821,8 @@ async def reminder_loop():
 
 @app.on_event('startup')
 async def start_reminders():
+    if not hh.users():
+        print(f'\n  Kuro is not set up yet. Setup code: {hh.setup_code()}\n', flush=True)
     asyncio.get_running_loop().create_task(reminder_loop())
 
 

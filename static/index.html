@@ -437,7 +437,10 @@ textarea:focus-visible { outline: none; }  /* the box around it shows focus */
     <p id="signin-sub">Pick your name, then enter your 4-digit PIN.</p>
     <div class="people" id="people"></div>
     <form id="signin-form" hidden>
-      <label class="field" id="setup-name-row" hidden><span>Your name</span><input id="setup-name" autocomplete="name" maxlength="40"></label>
+      <div id="setup-name-row" hidden>
+        <label class="field"><span>Setup code (shown where the server runs)</span><input id="setup-code" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+        <label class="field"><span>Your name</span><input id="setup-name" autocomplete="name" maxlength="40"></label>
+      </div>
       <label class="field"><span>PIN</span><input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="current-password" required></label>
       <p class="form-error" id="signin-error" role="alert"></p>
       <div class="row"><button class="btn btn--secondary" id="signin-back" type="button">Back</button>
@@ -1151,7 +1154,7 @@ async function showSignin() {
   $('#signin-form').hidden = !setup; $('#setup-name-row').hidden = !setup; $('#signin-back').hidden = setup;
   $('#signin-go').textContent = setup ? 'Create and sign in' : 'Sign in';
   $('#signin-error').textContent = '';
-  if (setup) $('#setup-name').focus();
+  if (setup) $('#setup-code').focus();
 }
 function askPin(p) {
   signinUser = p;
@@ -1163,7 +1166,7 @@ $('#signin-back').onclick = () => { $('#people').hidden = false; $('#signin-form
 pinBox.oninput = () => { pinBox.value = pinBox.value.replace(/\D/g, ''); if (pinBox.value.length === 4 && !setupMode) $('#signin-form').requestSubmit(); };
 $('#signin-form').onsubmit = async e => {
   e.preventDefault();
-  const body = setupMode ? { name: $('#setup-name').value, pin: pinBox.value } : { id: signinUser.id, pin: pinBox.value };
+  const body = setupMode ? { code: $('#setup-code').value, name: $('#setup-name').value, pin: pinBox.value } : { id: signinUser.id, pin: pinBox.value };
   const resp = await fetch(setupMode ? 'api/setup' : 'api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!resp.ok) { $('#signin-error').textContent = (await resp.json()).detail || 'Could not sign in.'; pinBox.value = ''; pinBox.focus(); return; }
   if (window.KuroAndroid && KuroAndroid.signedIn) KuroAndroid.signedIn();  // Android: save the cookie for background checks

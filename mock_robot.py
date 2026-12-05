@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import math
 import json
+import os
 import threading
 import time
 import urllib.request
@@ -215,16 +216,17 @@ class FakeFace:
 
     def __init__(self, web, reply):
         self.web, self.reply = web.rstrip('/'), reply
+        self.headers = {'X-Kuro-Token': os.environ['KURO_FACE_TOKEN']} if os.getenv('KURO_FACE_TOKEN') else {}
 
     def post(self, text, reply_to=None, to=''):
         body = json.dumps({'text': text, 'reply_to': reply_to, 'to': to}).encode()
-        request = urllib.request.Request(self.web + '/api/face/outbox', body, {'Content-Type': 'application/json'})
+        request = urllib.request.Request(self.web + '/api/face/outbox', body, {'Content-Type': 'application/json', **self.headers})
         urllib.request.urlopen(request, timeout=5).close()
 
     def poll_forever(self):
         while True:
             try:
-                with urllib.request.urlopen(self.web + '/api/face/inbox', timeout=35) as response:
+                with urllib.request.urlopen(urllib.request.Request(self.web + '/api/face/inbox', headers=self.headers), timeout=35) as response:
                     body = response.read() if response.status == 200 else b''
                 if body:
                     message = json.loads(body)

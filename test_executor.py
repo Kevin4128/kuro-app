@@ -159,7 +159,12 @@ async def household_checks(tools):
 
     # Logins: first run makes an admin once; PINs hashed; five wrong PINs lock; cookies can't be forged.
     assert (await app.people())['setup']
-    kevin = hh.public(hh.read_session((await app.setup({'name': 'Kevin', 'pin': '1234'})).headers['set-cookie'].split('=', 1)[1].split(';')[0]))
+    try:
+        await app.setup({'name': 'Kevin', 'pin': '1234', 'code': 'guess'})
+        raise AssertionError('setup without the code')
+    except HTTPException as exc:
+        assert exc.status_code == 401
+    kevin = hh.public(hh.read_session((await app.setup({'name': 'Kevin', 'pin': '1234', 'code': hh.setup_code()})).headers['set-cookie'].split('=', 1)[1].split(';')[0]))
     assert kevin['name'] == 'Kevin' and kevin['admin'], kevin
     try:
         await app.setup({'name': 'Eve', 'pin': '0000'})
@@ -182,6 +187,17 @@ async def household_checks(tools):
     # The planner is told who is asking and who lives here.
     prompt = app.system_prompt(tools, kevin)
     assert 'talking with Kevin' in prompt and '- Mom | mum, mother | Bedroom | Mom' in prompt, prompt[-600:]
+
+    # The head link needs the token once one is configured.
+    app.FACE_TOKEN = 'robot-secret'
+    for headers, ok in (({}, False), ({'x-kuro-token': 'nope'}, False), ({'x-kuro-token': 'robot-secret'}, True)):
+        request = type('R', (), {'headers': headers})()
+        try:
+            app.require_face(request)
+            assert ok, headers
+        except HTTPException:
+            assert not ok, headers
+    app.FACE_TOKEN = ''
 
     # Robot -> one person: only Kevin's inbox gets it; unknown names go to everyone, marked.
     await app.face_outbox({'text': 'Buy milk', 'to': 'kevin'})

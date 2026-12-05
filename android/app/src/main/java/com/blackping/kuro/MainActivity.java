@@ -40,7 +40,8 @@ import java.nio.file.Files;
 
 /** Kuro Command Chat: a WebView of the kuro-chat server on the Jetson, plus a native microphone. */
 public class MainActivity extends Activity {
-    static final String DEFAULT_URL = "http://100.92.219.104:7860/";
+    // Dev server on the laptop via Tailscale Funnel. Change it in the app (server address) to use the Jetson later.
+    static final String DEFAULT_URL = "https://kuro-dev.tail2a54c.ts.net/";
     static final String TAG = "KuroChat";
     static final int MIC_REQUEST = 1, NOTIFY_REQUEST = 2;
 

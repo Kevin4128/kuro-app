@@ -3,7 +3,8 @@
 The web chat queues messages for Kuro to say aloud; this module long-polls for them in a daemon
 thread and hands them to the asyncio loop through `inbox`. Replies and messages people ask Kuro to
 pass on go back with `send`. Every failure is logged and swallowed: the voice agent never depends on it.
-Set KURO_CHAT_URL to change the endpoint, or to an empty string to turn the link off.
+Set KURO_CHAT_URL to change the endpoint, or to an empty string to turn the link off. Set KURO_CHAT_TOKEN when
+the web chat requires one (KURO_FACE_TOKEN on the server).
 """
 import asyncio
 import json
@@ -12,6 +13,8 @@ import sys
 import threading
 import time
 from urllib.request import Request, urlopen
+
+HEADERS = {'X-Kuro-Token': os.environ['KURO_CHAT_TOKEN']} if os.environ.get('KURO_CHAT_TOKEN') else {}
 
 POLL_TIMEOUT_S = 35  # the server answers within 25 s
 RETRY_S = 5
@@ -50,7 +53,7 @@ class WebChatLink:
                 time.sleep(RETRY_S)
                 continue
             try:
-                with urlopen(self.base_url + '/api/face/inbox', timeout=POLL_TIMEOUT_S) as response:
+                with urlopen(Request(self.base_url + '/api/face/inbox', headers=HEADERS), timeout=POLL_TIMEOUT_S) as response:
                     body = response.read() if response.status == 200 else b''
                 if failing:
                     print('Web chat link connected.', flush=True)
@@ -67,7 +70,7 @@ class WebChatLink:
 
     def _post(self, payload):
         request = Request(self.base_url + '/api/face/outbox', json.dumps(payload).encode(),
-                          {'Content-Type': 'application/json'})
+                          {'Content-Type': 'application/json', **HEADERS})
         with urlopen(request, timeout=5) as response:
             return response.status == 200
 

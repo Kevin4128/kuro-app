@@ -31,6 +31,13 @@ The OpenAI key comes from the Jetson's environment (`~/.config/environment.d/60-
 - Its fake face agent answers `message_person` after 2 s. Type a line in the `dev.sh` terminal to send it to the web chat as a message from the robot.
 - `python3 test_executor.py` runs the executor, approval, task log and mock robot checks.
 
+## Public test address (Tailscale Funnel)
+`./dev.sh` on the laptop, then (Windows PowerShell, once) `tailscale funnel --bg 7861` serves it at
+https://kuro-dev.tail2a54c.ts.net, the Android app's default address. Turn it off with `tailscale funnel --https=443 off`.
+On a fresh install the first sign-in asks for the **setup code** printed by the server (also in `data-dev/setup-code`).
+The robot head's link needs `KURO_FACE_TOKEN` on the server and the same value as `KURO_CHAT_TOKEN` on the head;
+`dev.sh` makes one in `data-dev/face-token` for the mock head. To use the Jetson later, change the server address in the app.
+
 ## Features
 - **Household sign-in**: everyone picks their name and enters a 4-digit PIN (stays signed in for 30 days). The first person to open a fresh install sets themselves up as admin; admins add people under **Household** (name, PIN, nicknames like "mum", usual room, name in Kuro's face recognition). Data lives in `data/` (`KURO_DATA`): users, inbox, reminders, and the session secret.
 - **Messages to people**: "remind Mom to take her meds" from a phone makes Kuro search Mom's usual room and then the others with face recognition, tell her who sent it, and report back. "Tell Kevin dinner is ready" goes to Kevin's inbox. When someone at home says "remind Kevin to buy milk", the face agent addresses it to Kevin only (needs the updated head patch in `robot-patches/face-agent`).
