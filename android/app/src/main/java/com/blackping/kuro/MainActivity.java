@@ -20,6 +20,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -41,7 +42,7 @@ import java.nio.file.Files;
 public class MainActivity extends Activity {
     static final String DEFAULT_URL = "http://100.92.219.104:7860/";
     static final String TAG = "KuroChat";
-    static final int MIC_REQUEST = 1;
+    static final int MIC_REQUEST = 1, NOTIFY_REQUEST = 2;
 
     SharedPreferences prefs;
     WebView web;
@@ -56,6 +57,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         prefs = getSharedPreferences("kuro", MODE_PRIVATE);
+        InboxJob.schedule(this);  // background check for messages addressed to whoever signed in here
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
 
         FrameLayout root = new FrameLayout(this);
@@ -241,7 +243,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
-        if (code != MIC_REQUEST) return;
+        if (code != MIC_REQUEST) return;  // NOTIFY_REQUEST needs no follow-up
         boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
         web.evaluateJavascript("window.kuroMicPermission && window.kuroMicPermission(" + ok + ")", null);
     }
@@ -297,5 +299,12 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void openSettings() { runOnUiThread(MainActivity.this::showServerDialog); }
+
+        /** After sign-in: save the cookie now so the background inbox check can use it, and ask to notify. */
+        @JavascriptInterface public void signedIn() {
+            CookieManager.getInstance().flush();
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+                runOnUiThread(() -> requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, NOTIFY_REQUEST));
+        }
     }
 }

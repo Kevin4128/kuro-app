@@ -6,6 +6,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 PY=$( [ -x .venv/bin/python ] && echo .venv/bin/python || echo python3 )
 export MCP_SERVERS=http://127.0.0.1:8100/mcp,http://127.0.0.1:8101/mcp,http://127.0.0.1:8102/mcp
 export KURO_MAP_DIR=mock_map
+export KURO_DATA=${KURO_DATA:-data-dev}
 export KURO_LOG=${KURO_LOG:-logs/dev-tasks.jsonl}
 "$PY" -m uvicorn app:app --host 127.0.0.1 --port "${PORT:-7861}" --log-level warning --timeout-graceful-shutdown 2 &
 WEB=$!

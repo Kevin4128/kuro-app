@@ -1,5 +1,5 @@
---- /tmp/claude-1000/s/122312406980/scratchpad/head/chat.py.orig	2026-12-04 23:03:37.139788060 +0800
-+++ /tmp/claude-1000/s/122312406980/scratchpad/head/chat.py	2026-12-04 23:35:14.007951333 +0800
+--- chat.py.orig	2026-12-04 23:03:37.139788060 +0800
++++ chat.py	2026-12-05 14:49:54.896037947 +0800
 @@ -35,6 +35,7 @@
  from navigation_mcp import OnDemandNavigationMCP
  from vision_mcp import OnDemandVisionMCP, VISION_INSTRUCTIONS
@@ -12,10 +12,10 @@
              ))), ToolOutputImage(image_url=frame['image_url'], detail='high')]
  
          @function_tool
-+        async def send_to_web_chat(message: str) -> str:
-+            """Send a text message to Kuro's web chat (the website), the only way to message people. Use it whenever someone asks you to send a message, remind them, notify or tell someone, or let them know something later. Do not ask where to send it. Write the message as it should be read, e.g. "Reminder: buy milk"."""
-+            if await web_chat.LINK.send(message.strip()[:1000]):
-+                return 'Delivered to the web chat.'
++        async def send_to_web_chat(message: str, to: str = '') -> str:
++            """Send a text message to Kuro's web chat (the website), the only way to message people. Use it whenever someone asks you to send a message, remind them, notify or tell someone, or let them know something later. Do not ask where to send it. Write the message as it should be read, e.g. "Reminder: buy milk". Set `to` to the household member's name when the person says who it is for ("remind Kevin to buy milk" -> to="Kevin", "tell Mom..." -> to="Mom"); leave it empty for everyone."""
++            if await web_chat.LINK.send(message.strip()[:1000], to=to.strip()[:40]):
++                return f'Delivered to {to.strip() or "everyone"} in the web chat.'
 +            return 'The web chat is unreachable; the message was not delivered.'
 +
 +        @function_tool

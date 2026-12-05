@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 import app
+import household as hh
 import mock_robot
 
 PORT = 8765
@@ -40,9 +41,10 @@ async def collect(tools, plan):
 
 
 async def main():
+    hh.DATA = Path(tempfile.mkdtemp())
     app.SERVERS = [f'http://127.0.0.1:{PORT}/mcp', 'http://127.0.0.1:1/mcp']  # second one is offline
     tools, status = await app.discover()
-    assert set(tools) == {'navigate_to_region', 'detect_object', 'get_camera_image'}, tools
+    assert set(tools) == {'navigate_to_region', 'detect_object', 'get_camera_image', 'send_to_user'}, tools
     assert [s['online'] for s in status] == [True, False, False]  # + face agent row
 
     step = lambda tool, args={}, stop=False: {'tool': tool, 'args': args, 'stop_if_success': stop}
@@ -98,9 +100,6 @@ async def main():
     app.SPEAK_SLACK_S = 0
     assert (await app.message_person('anyone?', True, .05))['text'].startswith('No reply')
     assert app.FACE_INBOX.qsize() == 1 and not app.PENDING
-    # Robot messages are kept for pages that connect later; replies are not.
-    await app.face_outbox({'text': 'Reminder: buy milk'})
-    assert [m['text'] for m in app.RECENT][-1] == 'Reminder: buy milk' and all(not m['reply_to'] for m in app.RECENT)
 
     # Approval: a plan from the browser is checked before anything reaches the robot, and runs are logged.
     for bad in ({'plan': [step('rm_rf')]}, {'plan': [{'tool': 'navigate_to_region', 'args': 'Kitchen'}]},
@@ -150,7 +149,81 @@ async def main():
     assert abs(app.battery_estimate(time.time() + 1e6)['percent'] - 50) < 1
     assert (await app.battery_reset())['percent'] > 99.9
     assert (await app.recent_tasks(5))[0] == {'time': logged[-1]['time'], 'request': 'picture please', 'outcome': 'done'}
+    await household_checks(tools)
     print('ok')
+
+
+async def household_checks(tools):
+    from datetime import datetime, timedelta
+    from fastapi import HTTPException
+
+    # Logins: first run makes an admin once; PINs hashed; five wrong PINs lock; cookies can't be forged.
+    assert (await app.people())['setup']
+    kevin = hh.public(hh.read_session((await app.setup({'name': 'Kevin', 'pin': '1234'})).headers['set-cookie'].split('=', 1)[1].split(';')[0]))
+    assert kevin['name'] == 'Kevin' and kevin['admin'], kevin
+    try:
+        await app.setup({'name': 'Eve', 'pin': '0000'})
+        raise AssertionError('setup ran twice')
+    except HTTPException as exc:
+        assert exc.status_code == 403
+    mom = hh.add_user({'name': 'Mom', 'pin': '4321', 'aliases': 'mum, mother', 'room': 'Bedroom'})
+    assert '4321' not in (hh.DATA / 'users.json').read_text()
+    assert hh.check_pin(mom['id'], '4321')[0]['name'] == 'Mom'
+    for _ in range(5):
+        assert hh.check_pin(mom['id'], '0000')[0] is None
+    assert 'Try again' in hh.check_pin(mom['id'], '4321')[1]  # locked even with the right PIN
+    hh.failures.clear()
+    token = hh.make_session(mom['id'])
+    assert hh.read_session(token)['name'] == 'Mom' and hh.read_session(token[:-1] + 'x') is None
+    assert hh.read_session(token.replace(mom['id'], kevin['id'])) is None
+    assert hh.read_session(hh.make_session(mom['id'], now=time.time() - 31 * 86400)) is None
+    assert hh.resolve(' MUM ')['name'] == 'Mom' and hh.resolve('dad') is None
+
+    # The planner is told who is asking and who lives here.
+    prompt = app.system_prompt(tools, kevin)
+    assert 'talking with Kevin' in prompt and '- Mom | mum, mother | Bedroom | Mom' in prompt, prompt[-600:]
+
+    # Robot -> one person: only Kevin's inbox gets it; unknown names go to everyone, marked.
+    await app.face_outbox({'text': 'Buy milk', 'to': 'kevin'})
+    await app.face_outbox({'text': 'Dinner', 'to': 'Grandpa'})
+    assert [m['text'] for m in hh.inbox(kevin['id'])] == ['Buy milk', '(for Grandpa) Dinner']
+    assert [m['text'] for m in hh.inbox(mom['id'], unread=True)] == ['(for Grandpa) Dinner']
+    hh.mark_read(mom['id'], {m['id'] for m in hh.inbox(mom['id'])})
+    assert hh.inbox(mom['id'], unread=True) == [] and len(hh.inbox(kevin['id'], unread=True)) == 2
+
+    # Web user -> another user's inbox, signed with the sender.
+    app.SENDER.set(mom)
+    assert (await app.call_tool(tools, 'send_to_user', {'person': 'Kevin', 'message': 'Come home'}))['ok']
+    assert hh.inbox(kevin['id'])[-1]['from_name'] == 'Mom'
+
+    # Reminder: at its time Kuro searches for Mom (Kitchen miss, Bedroom hit) and tells her; Kevin gets the outcome.
+    app.SERVERS = [f'http://127.0.0.1:{p}/mcp' for p in (8100, 8101, 8102)]
+    mock_robot.NAV_SECONDS = 0
+    tools, _ = await app.discover()
+    app.face_seen = -1e9  # head offline: message_person fails, and Kevin is told so
+    step = lambda tool, args={}, stop=False: {'tool': tool, 'args': args, 'note': '', 'stop_if_success': stop}
+    plan = {'reply': 'At 08:00', 'plan': [step('navigate_to_region', {'region': 'Kitchen'}), step('find_person', {'name': 'Mom'}, True),
+                                          step('navigate_to_region', {'region': 'Bedroom'}), step('find_person', {'name': 'Mom'}, True)],
+            'on_found': [step('send_to_user', {'person': 'Mom', 'message': 'Kevin reminds you to take your meds'})],
+            'schedule': {'at': (datetime.now() + timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M'), 'daily': True}}
+    plan = app.validate_plan(tools, plan)
+    reminder = app.schedule_plan(kevin, 'remind mum to take her meds', plan)
+    assert hh.due() == [] and hh.due(datetime.now() + timedelta(minutes=6))[0]['id'] == reminder['id']
+    await app.run_reminder(reminder, now=datetime.fromisoformat(reminder['at']))
+    assert mock_robot.state['region'] == 'Bedroom'
+    note = hh.inbox(kevin['id'])[-1]['text']
+    assert note.startswith('Reminder "remind mum to take her meds": Sent to Mom'), note
+    assert hh.inbox(mom['id'])[-1]['text'] == 'Kevin reminds you to take your meds'
+    assert hh.reminders()[0]['at'] > reminder['at']  # daily: moved to tomorrow
+    # Mom not at home: Kevin hears where Kuro looked.
+    mock_robot.PEOPLE['Mom'] = 'Entrance'
+    await app.run_reminder(hh.reminders()[0], now=datetime.fromisoformat(hh.reminders()[0]['at']))
+    assert 'Could not find them (looked in Kitchen, Bedroom)' in hh.inbox(kevin['id'])[-1]['text'], hh.inbox(kevin['id'])[-1]
+    # Kuro was off for hours: reported as missed, not run late.
+    hh.remove_reminder(hh.reminders()[0]['id'])
+    late = hh.add_reminder(kevin['id'], 'late one', plan, (datetime.now() + timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M'), False)
+    await app.run_reminder(late, now=datetime.now() + timedelta(hours=3))
+    assert hh.inbox(kevin['id'])[-1]['text'].startswith('Missed reminder') and hh.reminders() == []
 
 
 if __name__ == '__main__':

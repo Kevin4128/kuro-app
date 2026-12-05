@@ -219,6 +219,41 @@ dialog img { display: block; max-width: 95vw; max-height: 90vh; border-radius: v
 .face[data-mood="sleeping"] .zz { animation: drift 2.4s linear infinite; }
 
 /* Phone: the sidebar becomes a sheet behind a menu button. */
+/* Sign-in, household, reminders */
+#signin { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: var(--s4); background: inherit; overflow-y: auto; }
+#signin[hidden] { display: none; }
+body.signed-out > aside, body.signed-out > main { visibility: hidden; }
+.signin-box { width: min(420px, 100%); text-align: center; background: var(--surface); border-radius: var(--r-lg); padding: var(--s6) var(--s5); box-shadow: var(--shadow); }
+.signin-box .face { width: 88px; height: 88px; }
+.signin-box h2 { font-size: 30px; margin-top: var(--s3); }
+.signin-box p { color: var(--muted); margin: var(--s2) 0 var(--s4); }
+.people { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--s2); }
+.people .btn { min-height: 52px; font-size: 16px; }
+.field { display: grid; gap: 4px; text-align: left; margin-bottom: var(--s3); font-size: 13px; font-weight: 600; }
+.field input { font: 16px Inter, sans-serif; min-height: 44px; padding: 0 var(--s3); border: 1.5px solid var(--line); border-radius: var(--r-sm); color: var(--ink); background: #fff; }
+.field input:focus { outline: 2px solid var(--action); outline-offset: 1px; }
+#pin { letter-spacing: .5em; text-align: center; font-size: 22px; }
+.form-error { color: var(--bad); font-size: 13.5px; min-height: 1.2em; margin: 0 0 var(--s2); }
+.row { display: flex; gap: var(--s2); justify-content: flex-end; flex-wrap: wrap; }
+.who { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; font-size: 13px; }
+.who > span { margin-right: auto; }
+.linkish { min-height: 32px; color: var(--action); font-weight: 600; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.reminders { list-style: none; margin: var(--s2) 0 0; padding: 0; font-size: 13px; }
+.reminders li { display: flex; align-items: center; gap: var(--s2); padding: 4px 0; }
+.reminders li > span { flex: 1; min-width: 0; }
+.reminders time { display: block; color: var(--muted); font-size: 12px; }
+.reminders .empty-note { color: var(--muted); }
+#family { width: min(560px, 95vw); max-width: 95vw; }
+.family-box { background: var(--surface); border-radius: var(--r-md); padding: var(--s5); max-height: 88vh; overflow-y: auto; }
+.family-list { list-style: none; margin: 0 0 var(--s4); padding: 0; }
+.family-list li { display: flex; align-items: center; gap: var(--s2); padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.family-list li > span { flex: 1; min-width: 0; }
+.family-list small { display: block; color: var(--muted); }
+fieldset { border: 1px solid var(--line); border-radius: var(--r-sm); padding: var(--s4); margin: 0; }
+legend { font-weight: 600; padding: 0 var(--s2); }
+#family:not(.is-admin) .admin-only { display: none; }
+.from-tag { font-weight: 400; color: var(--muted); }
+
 /* Robot status page */
 body.status-open #chat, body.status-open .composer { display: none; }
 #status-page { flex: 1; overflow-y: auto; padding: var(--s5); }
@@ -306,7 +341,14 @@ textarea:focus-visible { outline: none; }  /* the box around it shows focus */
     <div><h1>Kuro</h1><div class="team-name">Team Black Ping</div><div class="mood" id="mood" data-mood="idle" aria-live="polite">Ready</div></div>
   </div>
   <span class="event">AI Robotics Challenge 2026 · @Home</span>
+  <div class="who"><span>Signed in as <strong id="who-name"></strong></span>
+    <button class="linkish" id="account" type="button">Account</button>
+    <button class="linkish" id="signout" type="button">Sign out</button></div>
   <button class="btn btn--secondary" id="new" type="button">＋ Start a new chat</button>
+  <section class="now" aria-labelledby="rem-title">
+    <h2 class="section-title" id="rem-title">Reminders</h2>
+    <ul class="reminders" id="reminders"><li class="empty-note">None scheduled.</li></ul>
+  </section>
   <section class="now" aria-labelledby="now-title">
     <div class="now-head"><h2 class="section-title" id="now-title">Kuro now</h2>
       <button class="btn btn--secondary btn--small" id="refresh" type="button">Refresh view</button></div>
@@ -388,6 +430,40 @@ textarea:focus-visible { outline: none; }  /* the box around it shows focus */
     </div>
   </div>
 </main>
+<div id="signin" hidden>
+  <div class="signin-box">
+    <svg class="face live" data-mood="needs-input" viewBox="0 0 64 64" aria-hidden="true"></svg>
+    <h2 id="signin-title">Who's using Kuro?</h2>
+    <p id="signin-sub">Pick your name, then enter your 4-digit PIN.</p>
+    <div class="people" id="people"></div>
+    <form id="signin-form" hidden>
+      <label class="field" id="setup-name-row" hidden><span>Your name</span><input id="setup-name" autocomplete="name" maxlength="40"></label>
+      <label class="field"><span>PIN</span><input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="current-password" required></label>
+      <p class="form-error" id="signin-error" role="alert"></p>
+      <div class="row"><button class="btn btn--secondary" id="signin-back" type="button">Back</button>
+        <button class="btn btn--primary" id="signin-go">Sign in</button></div>
+    </form>
+  </div>
+</div>
+<dialog id="family" aria-labelledby="family-title">
+  <form method="dialog" class="family-box" id="family-form">
+    <div class="status-head"><h2 id="family-title">Household</h2><button class="btn btn--secondary btn--small" value="close">Close</button></div>
+    <ul class="family-list" id="family-list"></ul>
+    <fieldset id="person-form">
+      <legend id="person-title">Add a person</legend>
+      <label class="field admin-only"><span>Name</span><input name="name" maxlength="40"></label>
+      <label class="field"><span>PIN (4 digits)</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password"></label>
+      <label class="field admin-only"><span>Also called (comma separated)</span><input name="aliases" placeholder="mum, mother"></label>
+      <label class="field admin-only"><span>Usual room</span><input name="room" list="rooms"></label>
+      <label class="field admin-only"><span>Name in face recognition</span><input name="face_name" placeholder="Same as their name"></label>
+      <label class="switch admin-only"><input type="checkbox" name="admin"> <span>Can manage the household</span></label>
+      <p class="form-error" id="person-error" role="alert"></p>
+      <div class="row"><button class="btn btn--secondary admin-only" id="person-new" type="button">New person</button>
+        <button class="btn btn--primary" id="person-save" type="button">Save</button></div>
+    </fieldset>
+    <datalist id="rooms"></datalist>
+  </form>
+</dialog>
 <dialog id="viewer" aria-label="Full-size picture"><img alt="Full-size camera picture"><span class="live-badge" hidden>● Live</span></dialog>
 
 <script>
@@ -402,7 +478,7 @@ const SUGGESTIONS = [
 const MOOD_TEXT = { idle: 'Ready', 'needs-input': 'Listening', thinking: 'Thinking', speaking: 'Talking',
   working: 'Working', searching: 'Looking around', happy: 'Done!', error: 'Something went wrong', sleeping: 'Sleeping' };
 const SLEEP_AFTER = 120000;
-let history = JSON.parse(localStorage.getItem('kuro-chat') || '[]');
+let me = null, history = [];  // history is per person: localStorage kuro-chat:<id>
 let busy = false, mood = 'idle', moodTimer, sleepTimer;
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -450,8 +526,10 @@ for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (mo
 
 // --- Data and rendering ------------------------------------------------------
 function save() {
-  try { localStorage.setItem('kuro-chat', JSON.stringify(history)); }
-  catch { localStorage.setItem('kuro-chat', JSON.stringify(history, (k, v) => k === 'images' ? [] : v)); }  // over quota: keep text, drop pictures
+  if (!me) return;
+  const key = 'kuro-chat:' + me.id;
+  try { localStorage.setItem(key, JSON.stringify(history)); }
+  catch { localStorage.setItem(key, JSON.stringify(history, (k, v) => k === 'images' ? [] : v)); }  // over quota: keep text, drop pictures
 }
 
 let servers = [];
@@ -523,6 +601,8 @@ function renderTask(m) {
   const head = el('div', 'task-head');
   head.append(el('h3', null, 'Task for Kuro'));
   if (m.plan.repeat) head.append(el('span', 'tag', '↻ Repeats' + (m.loops ? ` · round ${m.loops + 1}` : '')));
+  const when = m.plan.schedule && m.plan.schedule.at;
+  if (when) head.append(el('span', 'tag', '⏰ ' + whenText(when, m.plan.schedule.daily)));
   head.append(el('span', 'task-state', m.outcome || 'Running'));
   card.append(head);
   const list = (steps, offset) => {
@@ -535,7 +615,7 @@ function renderTask(m) {
   if (m.plan.on_found.length) card.append(el('div', 'sub', 'When found'), list(m.plan.on_found, m.plan.plan.length));
   if (m.awaiting) {
     const actions = el('div', 'task-actions');
-    const go = el('button', 'btn btn--primary', 'Run task'); go.type = 'button'; go.disabled = busy; go.onclick = () => runTask(m);
+    const go = el('button', 'btn btn--primary', when ? 'Schedule' : 'Run task'); go.type = 'button'; go.disabled = busy; go.onclick = () => runTask(m);
     const no = el('button', 'btn btn--secondary', 'Cancel'); no.type = 'button'; no.disabled = busy; no.onclick = () => cancelTask(m);
     actions.append(go, no); card.append(actions);
   }
@@ -546,7 +626,9 @@ function renderMessage(m, live) {
   if (m.role === 'user') { const d = el('div', 'msg user'); d.append(el('div', 'bubble', m.content)); return d; }
   if (m.role === 'face') {
     const d = el('div', 'msg relayed'), body = el('div', 'body');
-    body.append(el('div', 'name', 'From the robot'), el('div', 'relay', m.content));
+    const name = el('div', 'name', m.from && m.from !== 'Kuro' ? 'From ' + m.from : 'From the robot');
+    if (m.forMe) name.append(el('span', 'from-tag', ' · for you'));
+    body.append(name, el('div', 'relay', m.content));
     d.append(face('', live), body);
     return d;
   }
@@ -588,7 +670,7 @@ async function submit(text) {
   for (const old of history) if (old.awaiting) { old.awaiting = false; old.outcome = 'Not run'; }
   history.push({ role: 'user', content: text });
   const messages = history.map(m => m.role === 'face'
-    ? { role: 'user', content: '[Relayed by Kuro from someone at the robot]: ' + m.content }
+    ? { role: 'user', content: (m.from && m.from !== 'Kuro' ? `[Message from ${m.from}]: ` : '[Relayed by Kuro from someone at the robot]: ') + m.content }
     : { role: m.role, content: m.role === 'user' ? m.content : asText(m) });
   const m = { role: 'assistant', steps: {}, outcome: null, request: text };
   history.push(m);
@@ -612,6 +694,7 @@ async function stream(m, url, body) {
   setBusy(true); render();
   try {
     const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (resp.status === 401) { showSignin(); throw new Error('please sign in again'); }
     const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';
     for (;;) {
@@ -642,6 +725,7 @@ function handle(m, event, d) {
   const all = m.plan ? [...m.plan.plan, ...m.plan.on_found] : [];
   if (event === 'plan') { m.plan = d; if (!d.plan.length) m.outcome = 'Answered'; setMood('speaking', d.plan.length ? 0 : 2500); }
   else if (event === 'awaiting_approval') { m.awaiting = true; m.outcome = 'Waiting for your OK'; }
+  else if (event === 'scheduled') { m.outcome = 'Scheduled · ' + whenText(d.at, d.daily); loadReminders(); }
   else if (event === 'step') {
     st(d.index).status = 'running'; setMood(moodForTool(all[d.index].tool));
     $('#now-doing').textContent = all[d.index].note || all[d.index].tool;
@@ -993,6 +1077,7 @@ if (app) {
 // Android back button: close the top layer. Returns true if something was closed.
 window.kuroBack = () => {
   if (viewer.open) { viewer.close(); return true; }
+  if (family.open) { family.close(); return true; }
   if (document.body.classList.contains('menu-open')) { menu.click(); return true; }
   if (!$('#go-confirm').hidden) { $('#go-confirm').hidden = true; goTarget = null; drawMap(); return true; }
   if (statusOpen) { closeStatus(); return true; }
@@ -1011,25 +1096,158 @@ function listen() {
   events.addEventListener('ping', () => heard = Date.now());
   events.onopen = () => heard = Date.now();
 }
-setInterval(() => { if (events.readyState === EventSource.CLOSED || Date.now() - heard > 40000) listen(); }, 5000);
+setInterval(() => { if (me && (!events || events.readyState === EventSource.CLOSED || Date.now() - heard > 40000)) listen(); }, 5000);
 function onFace(e) {
   heard = Date.now();
-  const { id, text, reply_to } = JSON.parse(e.data);
-  // Seen ids live apart from the chat, so clearing the chat does not bring replayed messages back.
-  const seen = JSON.parse(localStorage.getItem('kuro-seen') || '[]');
-  if (reply_to || seen.includes(id)) return;
-  localStorage.setItem('kuro-seen', JSON.stringify([...seen, id].slice(-200)));
-  history.push({ role: 'face', id, content: text });
+  const { id, text, reply_to, from_name, to } = JSON.parse(e.data);
+  if (reply_to || !me || history.some(m => m.id === id)) return;
+  history.push({ role: 'face', id, content: text, from: from_name, forMe: to && to !== '*' });
   save(); render();
+  // Read once shown, so the phone's background check does not notify about it again.
+  fetch('api/inbox/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [id] }) });
+  if (/^Reminder|^Missed reminder/.test(text)) loadReminders();
   if (!busy) setMood('happy', 3000);
 }
-listen();
 window.setMood = setMood;  // handy for demos: setMood('happy') in the console
 
-render();
-setMood('idle');
-loadServers();
-refreshStatus();
+// --- Reminders ---------------------------------------------------------------------
+function whenText(at, daily) {
+  const d = new Date(at), today = new Date().toDateString(), hm = at.slice(11, 16);
+  if (daily) return `every day at ${hm}`;
+  if (d.toDateString() === today) return `today at ${hm}`;
+  return `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} at ${hm}`;
+}
+async function loadReminders() {
+  const ul = $('#reminders');
+  try {
+    const list = await (await fetch('api/reminders')).json();
+    if (!list.length) { ul.replaceChildren(el('li', 'empty-note', 'None scheduled.')); return; }
+    ul.replaceChildren(...list.map(r => {
+      const li = el('li'), text = el('span', null, r.request);
+      const t = el('time', null, whenText(r.at, r.daily) + (me.admin && r.owner !== me.name ? ` · by ${r.owner}` : '')); t.dateTime = r.at;
+      text.append(t);
+      const x = el('button', 'remove', '✕'); x.type = 'button'; x.setAttribute('aria-label', `Cancel the reminder: ${r.request}`);
+      x.onclick = async () => { if (confirm(`Cancel "${r.request}"?`)) { await fetch('api/reminders/' + r.id, { method: 'DELETE' }); loadReminders(); } };
+      li.append(text, x); return li;
+    }));
+  } catch { ul.replaceChildren(el('li', 'empty-note', 'Reminders unavailable.')); }
+}
+
+// --- Sign in -------------------------------------------------------------------------
+let signinUser = null, setupMode = false;
+const signin = $('#signin'), pinBox = $('#pin');
+async function showSignin() {
+  me = null; history = []; document.body.classList.add('signed-out'); signin.hidden = false;
+  if (events) { events.close(); events = null; }
+  const { setup, people } = await (await fetch('api/people')).json();
+  setupMode = setup;
+  $('#signin-title').textContent = setup ? 'Set up Kuro' : 'Who’s using Kuro?';
+  $('#signin-sub').textContent = setup ? 'You are the first person, so you manage the household. Choose your name and a 4-digit PIN.' : 'Pick your name, then enter your 4-digit PIN.';
+  $('#people').replaceChildren(...people.map(p => {
+    const b = el('button', 'btn btn--secondary', p.name); b.type = 'button';
+    b.onclick = () => askPin(p); return b;
+  }));
+  $('#people').hidden = setup;
+  $('#signin-form').hidden = !setup; $('#setup-name-row').hidden = !setup; $('#signin-back').hidden = setup;
+  $('#signin-go').textContent = setup ? 'Create and sign in' : 'Sign in';
+  $('#signin-error').textContent = '';
+  if (setup) $('#setup-name').focus();
+}
+function askPin(p) {
+  signinUser = p;
+  $('#people').hidden = true; $('#signin-form').hidden = false;
+  $('#signin-sub').textContent = `Hi ${p.name}! Enter your PIN.`;
+  $('#signin-error').textContent = ''; pinBox.value = ''; pinBox.focus();
+}
+$('#signin-back').onclick = () => { $('#people').hidden = false; $('#signin-form').hidden = true; $('#signin-sub').textContent = 'Pick your name, then enter your 4-digit PIN.'; };
+pinBox.oninput = () => { pinBox.value = pinBox.value.replace(/\D/g, ''); if (pinBox.value.length === 4 && !setupMode) $('#signin-form').requestSubmit(); };
+$('#signin-form').onsubmit = async e => {
+  e.preventDefault();
+  const body = setupMode ? { name: $('#setup-name').value, pin: pinBox.value } : { id: signinUser.id, pin: pinBox.value };
+  const resp = await fetch(setupMode ? 'api/setup' : 'api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!resp.ok) { $('#signin-error').textContent = (await resp.json()).detail || 'Could not sign in.'; pinBox.value = ''; pinBox.focus(); return; }
+  if (window.KuroAndroid && KuroAndroid.signedIn) KuroAndroid.signedIn();  // Android: save the cookie for background checks
+  start(await resp.json());
+};
+$('#signout').onclick = async () => { await fetch('api/logout', { method: 'POST' }); showSignin(); };
+
+function start(user) {
+  me = user;
+  document.body.classList.remove('signed-out'); signin.hidden = true;
+  $('#who-name').textContent = me.name;
+  $('#account').textContent = me.admin ? 'Household' : 'Change PIN';
+  history = JSON.parse(localStorage.getItem('kuro-chat:' + me.id) || localStorage.getItem('kuro-chat') || '[]');
+  localStorage.removeItem('kuro-chat');  // the old shared history becomes the first person's
+  save(); render(); setMood('idle');
+  listen(); loadServers(); refreshStatus(); loadReminders();
+}
+
+// --- Household (admins) / own PIN ------------------------------------------------------
+const family = $('#family'), personForm = $('#person-form');
+let editing = null, everyone = [];
+async function openFamily() {
+  family.classList.toggle('is-admin', !!me.admin);
+  $('#family-title').textContent = me.admin ? 'Household' : 'Change your PIN';
+  if (!mapInfo) await loadMap();
+  const rooms = mapInfo && mapInfo.waypoints ? mapInfo.waypoints.map(w => w.name) : [];
+  $('#rooms').replaceChildren(...rooms.map(r => { const o = el('option'); o.value = r; return o; }));
+  await loadFamily();
+  editPerson(me.admin ? null : me);
+  family.showModal();
+}
+async function loadFamily() {
+  everyone = me.admin ? await (await fetch('api/users')).json() : [];
+  $('#family-list').hidden = !me.admin;
+  $('#family-list').replaceChildren(...everyone.map(u => {
+    const li = el('li'), text = el('span', null, u.name + (u.admin ? ' · admin' : ''));
+    text.append(el('small', null, [u.aliases.length ? 'also ' + u.aliases.join(', ') : '', u.room ? 'usually in ' + u.room : ''].filter(Boolean).join(' · ') || 'No details yet'));
+    const edit = el('button', 'btn btn--secondary btn--small', 'Edit'); edit.type = 'button'; edit.onclick = () => editPerson(u);
+    li.append(text, edit);
+    if (u.id !== me.id) {
+      const del = el('button', 'remove', '✕'); del.type = 'button'; del.setAttribute('aria-label', 'Remove ' + u.name);
+      del.onclick = async () => {
+        if (!confirm(`Remove ${u.name}? Their reminders stay until cancelled.`)) return;
+        const r = await fetch('api/users/' + u.id, { method: 'DELETE' });
+        if (!r.ok) alert((await r.json()).detail); loadFamily();
+      };
+      li.append(del);
+    }
+    return li;
+  }));
+}
+function editPerson(u) {
+  editing = u;
+  const f = name => personForm.querySelector(`[name=${name}]`);
+  $('#person-title').textContent = u ? (u.id === me.id && !me.admin ? 'Your PIN' : 'Edit ' + u.name) : 'Add a person';
+  f('name').value = u ? u.name : ''; f('pin').value = '';
+  f('pin').placeholder = u ? 'Leave empty to keep' : '';
+  f('aliases').value = u ? u.aliases.join(', ') : ''; f('room').value = u ? u.room || '' : '';
+  f('face_name').value = u ? u.face_name || '' : ''; f('admin').checked = !!(u && u.admin);
+  $('#person-error').textContent = ''; $('#person-error').style.color = '';
+  (me.admin ? f('name') : f('pin')).focus();
+}
+$('#person-new').onclick = () => editPerson(null);
+$('#person-save').onclick = async () => {
+  const f = name => personForm.querySelector(`[name=${name}]`);
+  const body = me.admin ? { name: f('name').value, aliases: f('aliases').value, room: f('room').value,
+    face_name: f('face_name').value || f('name').value, admin: f('admin').checked } : {};
+  if (f('pin').value || !editing) body.pin = f('pin').value;
+  const resp = await fetch(editing ? 'api/users/' + editing.id : 'api/users', {
+    method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!resp.ok) { $('#person-error').textContent = (await resp.json()).detail || 'Could not save.'; return; }
+  const saved = await resp.json();
+  if (saved.id === me.id) { me = { ...me, ...saved }; $('#who-name').textContent = me.name; }
+  if (me.admin) { await loadFamily(); editPerson(null); $('#person-error').textContent = `Saved ${saved.name}.`; $('#person-error').style.color = 'var(--ok)'; }
+  else family.close();
+};
+$('#account').onclick = openFamily;
+
+(async () => {
+  render();
+  const resp = await fetch('api/me');
+  if (resp.ok) start(await resp.json()); else showSignin();
+})();
+setInterval(() => { if (me) loadReminders(); }, 60000);
 </script>
 </body>
 </html>

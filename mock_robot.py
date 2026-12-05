@@ -1,7 +1,7 @@
 """Offline stand-in for Kuro: its three MCP servers plus a fake face agent, for developing without the robot.
 
     python3 mock_robot.py            # nav :8100, human :8101, vision :8102, face agent -> http://127.0.0.1:7861
-Type a line and press Enter to send it to the web chat as if someone asked Kuro to.
+Type a line and press Enter to send it to the web chat as if someone asked Kuro to; start it with @Name to address one person.
 Tool names and arguments mirror the real servers (robot-base :8000/:8002, Jetson :8001).
 """
 import argparse
@@ -26,6 +26,7 @@ OBJECTS = {'Kitchen': ['apple', 'red cup', 'can'], 'Cabinet': ['cereal box'], 'L
 ROOM_COLOURS = {'Kitchen': '#ffe7b8', 'Cabinet': '#e6dccb', 'LivingRoom_receptionist': '#d9f0e3', 'Bedroom': '#e3e4fb',
                 'Entrance': '#f3e1e6', 'inspect': '#e9eef3'}
 NAV_SECONDS = 2.0
+PEOPLE = {'Kevin': 'LivingRoom_receptionist', 'Mom': 'Bedroom'}  # enrolled faces and where they are
 state = {'region': 'Entrance', 'pose': [*POSES['Entrance'], 0.0], 'detection': None, 'neck': 'idle_view', 'holding': None,
          'battery': 87.0}
 # The mock floor plan: 8 m x 6 m at 5 cm per pixel, origin at (-1, -2) in the map frame.
@@ -123,7 +124,10 @@ def make_servers():
     @nav.tool()
     def find_person(name: str) -> dict[str, Any]:
         """Find an enrolled person by name in the current camera view; no movement."""
-        return {'success': state['region'] == 'LivingRoom_receptionist', 'name': name, 'region': state['region']}
+        known = next((n for n in PEOPLE if n.lower() == name.strip().lower()), None)
+        if not known:
+            return {'success': False, 'code': 'UNKNOWN_IDENTITY', 'message': f'{name} is not enrolled'}
+        return {'success': PEOPLE[known] == state['region'], 'name': known, 'region': state['region']}
 
     # --- robot-base human vision (:8002 on Kuro) ---
     @human.tool()
@@ -135,7 +139,7 @@ def make_servers():
     @human.tool()
     def list_enrolled_identities() -> dict[str, Any]:
         """Read all enrolled ID/name metadata in the current recognizer session."""
-        return {'success': True, 'identities': [{'identity_id': 1, 'name': 'Kevin'}]}
+        return {'success': True, 'identities': [{'identity_id': i, 'name': n} for i, n in enumerate(PEOPLE, 1)]}
 
     # --- Jetson object vision (:8001 on Kuro) ---
     @vision.tool()
@@ -212,8 +216,8 @@ class FakeFace:
     def __init__(self, web, reply):
         self.web, self.reply = web.rstrip('/'), reply
 
-    def post(self, text, reply_to=None):
-        body = json.dumps({'text': text, 'reply_to': reply_to}).encode()
+    def post(self, text, reply_to=None, to=''):
+        body = json.dumps({'text': text, 'reply_to': reply_to, 'to': to}).encode()
         request = urllib.request.Request(self.web + '/api/face/outbox', body, {'Content-Type': 'application/json'})
         urllib.request.urlopen(request, timeout=5).close()
 
@@ -254,9 +258,12 @@ def main():
     try:
         while True:
             line = input().strip()
+            to = ''
+            if line.startswith('@'):  # "@Kevin buy milk" = the face agent's send_to_web_chat(to='Kevin')
+                to, _, line = line[1:].partition(' ')
             if line:
-                face.post(line)
-                print('[face] sent to the web chat.', flush=True)
+                face.post(line.strip(), to=to)
+                print(f'[face] sent to the web chat{" for " + to if to else ""}.', flush=True)
     except EOFError:  # no stdin (started in the background): keep serving until killed
         try:
             threading.Event().wait()

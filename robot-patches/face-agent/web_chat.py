@@ -71,12 +71,13 @@ class WebChatLink:
         with urlopen(request, timeout=5) as response:
             return response.status == 200
 
-    async def send(self, text, reply_to=None, error=False):
-        """Post a message to the web chat. Returns False instead of raising when it is unreachable."""
+    async def send(self, text, reply_to=None, error=False, to=''):
+        """Post a message to the web chat, to one household member (`to`, a name) or everyone.
+        Returns False instead of raising when it is unreachable."""
         if not self.base_url:
             return False
         try:
-            return await asyncio.to_thread(self._post, dict(text=text, reply_to=reply_to, error=error))
+            return await asyncio.to_thread(self._post, dict(text=text, reply_to=reply_to, error=error, to=to))
         except Exception as failure:
             print('Web chat message not sent: ' + str(failure)[:200], file=sys.stderr, flush=True)
             return False

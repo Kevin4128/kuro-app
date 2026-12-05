@@ -32,6 +32,10 @@ The OpenAI key comes from the Jetson's environment (`~/.config/environment.d/60-
 - `python3 test_executor.py` runs the executor, approval, task log and mock robot checks.
 
 ## Features
+- **Household sign-in**: everyone picks their name and enters a 4-digit PIN (stays signed in for 30 days). The first person to open a fresh install sets themselves up as admin; admins add people under **Household** (name, PIN, nicknames like "mum", usual room, name in Kuro's face recognition). Data lives in `data/` (`KURO_DATA`): users, inbox, reminders, and the session secret.
+- **Messages to people**: "remind Mom to take her meds" from a phone makes Kuro search Mom's usual room and then the others with face recognition, tell her who sent it, and report back. "Tell Kevin dinner is ready" goes to Kevin's inbox. When someone at home says "remind Kevin to buy milk", the face agent addresses it to Kevin only (needs the updated head patch in `robot-patches/face-agent`).
+- **Reminders**: "at 8 pm", "in 10 minutes", "every day at 9" are scheduled instead of run; they are listed in the sidebar with ✕ to cancel, and the outcome goes to the inbox. A reminder more than 2 h late (Jetson off) is reported as missed.
+- **Phone notifications**: the Android app checks the inbox every ~15 min in the background and shows a notification per new message.
 - **Ask before running** (switch under the message box, on by default): the plan waits for **Run task**. Steps can be removed with ✕ first. The server checks every tool again before anything reaches the robot.
 - **Kuro now** (sidebar): the latest picture, room, pose and current step. **Refresh view** calls `get_robot_pose` and `get_camera_image`.
 - **Voice input**: the mic button records in the browser and transcribes with `TRANSCRIBE_MODEL` (default `gpt-4o-mini-transcribe`). Browsers only allow the mic on `https://` or `localhost`. On the Jetson, run `sudo tailscale serve --bg 7860` once, then use the `https://<jetson>.<tailnet>.ts.net` address.
@@ -57,7 +61,7 @@ redeployed, not a new APK.
 
 ## Deploy to the Jetson
 ```bash
-rsync -a --exclude .venv --exclude android --exclude dist --exclude logs --exclude .env --exclude __pycache__ ./ usern@100.92.219.104:kuro-chat/
+rsync -a --exclude .venv --exclude android --exclude dist --exclude logs --exclude .env --exclude __pycache__ --exclude data --exclude data-dev --exclude mock_map --exclude .git ./ usern@100.92.219.104:kuro-chat/
 ssh usern@100.92.219.104 'systemctl --user stop kuro-chat; ~/kuro-chat/deploy/install.sh'   # once: makes it a boot service
 ssh usern@100.92.219.104 'systemctl --user restart kuro-chat'                               # after later updates
 ```
