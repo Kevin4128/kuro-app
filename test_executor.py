@@ -136,7 +136,7 @@ async def main():
     assert info['available'] and info['has_image'] and info['resolution'] == .05 and info['origin'] == [-1.0, -2.0], info
     assert [w['name'] for w in info['waypoints']] == mock_robot.REGIONS and info['waypoints'][0]['x'] == 5.8, info
     assert (app.MAP_DIR / 'map.pgm').read_bytes().startswith(b'P5\n160 120\n255\n')
-    mock_robot.NAV_SECONDS = .6
+    mock_robot.NAV_SECONDS = 2  # slow enough that the mid-drive pose is read mid-drive on the Jetson too
     drive = asyncio.create_task(app.call_tool(tools, 'navigate_to_region', {'region': 'Entrance'}))
     await asyncio.sleep(.3)
     middle = (await app.robot_details())['pose']
@@ -145,8 +145,9 @@ async def main():
     assert 0.3 < middle['x'] < 2.9 and end['pose']['x'] == 0.3 and end['pose']['y'] == 0.0, (middle, end)
     assert end['battery']['percent'] < 87 and end['vision']['neck_view'] == 'idle_view', end
     app.BATTERY_FILE = app.LOG.parent / 'battery-start'
-    app.BATTERY_FILE.write_text(str(time.time() + 1e6 - 3600))  # swapped an hour before 'now' below
-    assert abs(app.battery_estimate(time.time() + 1e6)['percent'] - 50) < 1
+    now = time.time()
+    app.BATTERY_FILE.write_text(str(now - 60))  # swapped a minute ago, so after boot even on a freshly booted Jetson
+    assert abs(app.battery_estimate(now)['percent'] - 100 * (1 - 60 / (app.BATTERY_HOURS * 3600))) < .1
     assert (await app.battery_reset())['percent'] > 99.9
     assert (await app.recent_tasks(5))[0] == {'time': logged[-1]['time'], 'request': 'picture please', 'outcome': 'done'}
     await household_checks(tools)
@@ -184,6 +185,12 @@ async def household_checks(tools):
     assert hh.read_session(hh.make_session(mom['id'], now=time.time() - 31 * 86400)) is None
     assert hh.resolve(' MUM ')['name'] == 'Mom' and hh.resolve('dad') is None
 
+    # stop_if_success only counts on search steps: a flagged drive must not end the run before the picture.
+    flag = lambda tool, args: {'tool': tool, 'args': args, 'note': '', 'stop_if_success': True}
+    flagged = app.validate_plan(tools, {'reply': '', 'plan': [flag('navigate_to_region', {'region': 'Bedroom'}),
+                                                             flag('get_camera_image', {})], 'on_found': []})
+    assert [s['stop_if_success'] for s in flagged['plan']] == [False, False], flagged
+
     # A time with no steps becomes a reminder sent to the person asking.
     raw = {'reply': 'I will remind you at 2 pm.', 'repeat': False, 'plan': [], 'on_found': [], 'on_not_found': [],
            'schedule': {'at': '2026-12-06T14:00:00', 'daily': False}}
@@ -210,6 +217,14 @@ async def household_checks(tools):
         except HTTPException:
             assert not ok, headers
     app.FACE_TOKEN = ''
+    # No token: only the robot LAN, never the Funnel proxy on 127.0.0.1.
+    for host, ok in (('192.168.10.12', True), ('127.0.0.1', False)):
+        request = type('R', (), {'headers': {}, 'client': type('C', (), {'host': host})()})()
+        try:
+            app.require_face(request)
+            assert ok, host
+        except HTTPException:
+            assert not ok, host
 
     # Robot -> one person: only Kevin's inbox gets it; unknown names go to everyone, marked.
     await app.face_outbox({'text': 'Buy milk', 'to': 'kevin'})

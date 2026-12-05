@@ -56,13 +56,18 @@ RUN_LOCK = asyncio.Lock()  # ponytail: one robot, so runs and reminders queue; n
 SENDER = contextvars.ContextVar('sender', default=None)  # who asked for the run, for send_to_user  # ponytail: one global run; per-user runs if several people drive Kuro at once
 
 # Face agent link: the head long-polls FACE_INBOX and posts messages to /api/face/outbox.
-# With KURO_FACE_TOKEN set (needed on a public address), the head must send it as X-Kuro-Token.
+# With KURO_FACE_TOKEN set, the head must send it as X-Kuro-Token. Without it, only the robot's LAN may
+# use the head link, so a public address (Tailscale Funnel, which proxies from 127.0.0.1) can't pose as Kuro.
 FACE_TOKEN = os.getenv('KURO_FACE_TOKEN', '')
+ROBOT_LAN = os.getenv('KURO_ROBOT_LAN', '192.168.10.')
 
 
 def require_face(request: Request):
-    if FACE_TOKEN and not hmac.compare_digest(request.headers.get('x-kuro-token', ''), FACE_TOKEN):
-        raise HTTPException(401, 'Robot token required.')
+    if FACE_TOKEN:
+        if not hmac.compare_digest(request.headers.get('x-kuro-token', ''), FACE_TOKEN):
+            raise HTTPException(401, 'Robot token required.')
+    elif not (request.client and request.client.host.startswith(ROBOT_LAN)):
+        raise HTTPException(401, 'The robot link is open only to the robot network.')
 
 
 FACE_INBOX = asyncio.Queue()
@@ -388,6 +393,9 @@ def log(kind, **data):
         print('Task log not written:', exc)
 
 
+SEARCH_TOOLS = {'confirm_object', 'get_object_pose'}  # plus every detect_* and find_* tool
+
+
 def validate_plan(tools, plan):
     """A plan coming back from the browser: known tools, object args, sane size. Returns a clean copy."""
     schedule = plan.get('schedule') or {}
@@ -402,8 +410,11 @@ def validate_plan(tools, plan):
                 raise ValueError(f'Unknown or offline tool: {step.get("tool") if isinstance(step, dict) else step!r}')
             if not isinstance(step.get('args', {}), dict):
                 raise ValueError(f'Arguments for {step["tool"]} must be an object')
+            # Only a search can end a run early: the planner sometimes flags every step, and a successful
+            # drive then ends "Go to the bedroom and take a picture" before the picture.
+            search = step['tool'] in SEARCH_TOOLS or step['tool'].startswith(('detect_', 'find_'))
             clean[key].append({'tool': step['tool'], 'args': step.get('args', {}), 'note': str(step.get('note', ''))[:200],
-                               'stop_if_success': bool(step.get('stop_if_success'))})
+                               'stop_if_success': bool(step.get('stop_if_success')) and search})
     if len(clean['plan']) + len(clean['on_found']) + len(clean['on_not_found']) > MAX_STEPS:
         raise ValueError(f'A plan may have at most {MAX_STEPS} steps')
     return clean
