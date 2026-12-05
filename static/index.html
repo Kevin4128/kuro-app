@@ -789,6 +789,7 @@ function showShot(src) {
 }
 function showPose(p) {
   if (!p) return;
+  if (p.robot_pose) Object.assign(p, p.robot_pose);  // the real nav server nests the position
   if (p.region) $('#now-room').textContent = p.region;
   if (typeof p.x === 'number') $('#now-pose').textContent = `x ${p.x.toFixed(2)} · y ${p.y.toFixed(2)} · yaw ${(+p.yaw || 0).toFixed(2)}`;
 }

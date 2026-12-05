@@ -507,13 +507,18 @@ async def read_tools(tools, names):
 
 
 @api.get('/api/status')
+def flat_pose(data):
+    """The real nav server nests the position (robot_pose: {x, y, yaw}); the mock puts it at the top."""
+    return {**data, **(data.get('robot_pose') or {})} if isinstance(data, dict) else data
+
+
 async def robot_status(parts: str = 'pose,image'):
     """Pose and/or a fresh camera frame (parts=image for the live view); read-only tools only."""
     tools, _ = await discover()
     wanted = {'pose': 'get_robot_pose', 'image': 'get_camera_image'}
     got = await read_tools(tools, [wanted[p] for p in parts.split(',') if p in wanted])
     pose, camera = got.get('get_robot_pose'), got.get('get_camera_image')
-    return {'pose': pose['data'] if pose and pose['ok'] else None, 'pose_error': pose and not pose['ok'] and pose['text'],
+    return {'pose': flat_pose(pose['data']) if pose and pose['ok'] else None, 'pose_error': pose and not pose['ok'] and pose['text'],
             'image': camera['images'][0] if camera and camera['ok'] and camera['images'] else None,
             'image_error': camera and not camera['ok'] and camera['text']}
 
@@ -549,7 +554,7 @@ async def robot_details():
     tools, _ = await discover()
     got = await read_tools(tools, ['get_robot_pose', 'get_status', 'get_battery'])
     data = {n: r['data'] if r['ok'] else None for n, r in got.items()}
-    return {'pose': data.get('get_robot_pose'), 'vision': data.get('get_status'),
+    return {'pose': flat_pose(data.get('get_robot_pose')), 'vision': data.get('get_status'),
             'battery': data.get('get_battery') if 'get_battery' in tools else battery_estimate()}
 
 

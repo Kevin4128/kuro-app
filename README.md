@@ -74,4 +74,4 @@ ssh usern@100.92.219.104 'systemctl --user restart kuro-chat'                   
 ```
 `install.sh` creates the venv if missing, installs `deploy/kuro-chat.service` as a user service and tells you if `sudo loginctl enable-linger usern` is still needed for it to start at boot.
 
-Still to do on the robot after the 2026-12-04 changes: restart the head's face agent while Kuro is asleep (`systemctl --user restart face-agent` as cutiepie@192.168.10.12) so the "remind me" fix is active, and restart the Jetson vision units if they are down.
+Deployed 2026-12-05: the Jetson runs this version with the real map in `~/kuro-chat/maps`, and the head runs the `to` patch (backups `scripts/*.before-to-20261205`).
