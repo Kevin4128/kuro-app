@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- needed by the inbox job's "network available" condition -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Cleartext: the Jetson serves plain http over Tailscale, and the server address can be changed in the app. -->
     <application
         android:label="Kuro"

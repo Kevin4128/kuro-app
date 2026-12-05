@@ -58,7 +58,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         prefs = getSharedPreferences("kuro", MODE_PRIVATE);
-        InboxJob.schedule(this);  // background check for messages addressed to whoever signed in here
+        try {
+            InboxJob.schedule(this);  // background check for messages addressed to whoever signed in here
+        } catch (RuntimeException e) {
+            Log.e(TAG, "inbox job not scheduled; the app works without notifications", e);
+        }
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
 
         FrameLayout root = new FrameLayout(this);
