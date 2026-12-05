@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sea">#ecfbfd</color>
+    <color name="icon_bg">#cdeff3</color>
+    <style name="Kuro" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#d9506f</item>
+        <item name="android:colorAccent">#d9506f</item>
+        <item name="android:windowBackground">@color/sea</item>
+        <item name="android:statusBarColor">@color/sea</item>
+        <item name="android:navigationBarColor">@color/sea</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

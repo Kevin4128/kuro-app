@@ -1,0 +1,542 @@
+"""Kuro Command Chat: OpenAI turns a chat request into a task plan, then runs it on Kuro's MCP servers."""
+import asyncio
+import collections
+import json
+import os
+import time
+import re
+import uuid
+import xml.etree.ElementTree as ET
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from pathlib import Path
+
+import httpx
+from dotenv import load_dotenv
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from mcp import ClientSession, types
+from mcp.client.streamable_http import streamable_http_client
+from openai import AsyncOpenAI
+
+load_dotenv(Path(__file__).with_name('.env'))
+SERVERS = [u.strip() for u in os.getenv('MCP_SERVERS', 'http://192.168.10.10:8000/mcp,'
+           'http://192.168.10.10:8002/mcp,http://192.168.10.13:8001/mcp').split(',') if u.strip()]
+REGIONS = os.getenv('REGIONS', 'Kitchen,Cabinet,LivingRoom_receptionist,Bedroom,Entrance')
+MODEL = os.getenv('OPENAI_MODEL', 'gpt-4.1-mini')
+TRANSCRIBE_MODEL = os.getenv('TRANSCRIBE_MODEL', 'gpt-4o-mini-transcribe')
+LOG = Path(os.getenv('KURO_LOG', Path(__file__).with_name('logs') / 'tasks.jsonl'))
+BATTERY_HOURS = float(os.getenv('BATTERY_HOURS', '2'))  # Kuro has no battery sensor tool: estimate from run time
+BATTERY_FILE = LOG.parent / 'battery-start'
+APP_STARTED = time.time()
+MAP_DIR = Path(os.getenv('KURO_MAP_DIR', Path(__file__).with_name('maps')))
+CANCEL_TOOLS = ('cancel_navigation', 'cancel_pick', 'cancel_arm_motion')
+MAX_STEPS = 40
+MAX_AUDIO = 25 * 1024 * 1024
+LONG = timedelta(hours=1)  # pick_object / detect_object can take minutes
+
+app = FastAPI()
+STOP = asyncio.Event()  # ponytail: one global run; per-user runs if several people drive Kuro at once
+
+# Face agent link: the head long-polls FACE_INBOX and posts messages to /api/face/outbox.
+# ponytail: no auth on face endpoints (LAN/Tailscale only); add a shared token if exposed wider
+FACE_INBOX = asyncio.Queue()
+PENDING = {}         # message id -> Future resolved by the person's spoken reply
+SUBSCRIBERS = set()  # browser event queues
+RECENT = collections.deque(maxlen=50)  # robot messages replayed to pages that connect later
+face_seen = -1e9     # monotonic time of the head's last poll
+FACE_ONLINE_S = 40
+SPEAK_SLACK_S = 15  # time for Kuro to say the message before the reply window counts
+MESSAGE_TOOL = types.Tool(
+    name='message_person',
+    description='Say a message aloud through Kuro to the people near the robot (ask for help, pass on news) '
+                'and optionally wait for their spoken reply. No motion.',
+    inputSchema={'type': 'object', 'required': ['message'], 'properties': {
+        'message': {'type': 'string', 'description': 'One polite sentence addressed to the people at the robot'},
+        'wait_for_reply': {'type': 'boolean', 'default': True},
+        'timeout_s': {'type': 'integer', 'minimum': 10, 'maximum': 180, 'default': 60}}})
+
+
+def face_online():
+    return time.monotonic() - face_seen < FACE_ONLINE_S
+
+
+async def message_person(message, wait_for_reply=True, timeout_s=60):
+    if not face_online():
+        return {'ok': False, 'data': None, 'text': 'Face agent offline: the robot head is not connected.', 'images': []}
+    msg_id = uuid.uuid4().hex
+    reply = asyncio.get_running_loop().create_future()
+    if wait_for_reply:
+        PENDING[msg_id] = reply
+    try:
+        await FACE_INBOX.put({'id': msg_id, 'text': message, 'wait_for_reply': bool(wait_for_reply), 'timeout_s': timeout_s,
+                              'expires': time.monotonic() + (timeout_s if wait_for_reply else 30)})
+        if not wait_for_reply:
+            return {'ok': True, 'data': None, 'text': 'Queued for Kuro to say aloud.', 'images': []}
+        try:
+            ok, text = await asyncio.wait_for(reply, timeout_s + SPEAK_SLACK_S)
+        except asyncio.TimeoutError:
+            return {'ok': False, 'data': None, 'text': f'No reply within {timeout_s} s.', 'images': []}
+        return {'ok': ok, 'data': None, 'text': ('Reply: ' if ok else '') + text, 'images': []}
+    finally:
+        PENDING.pop(msg_id, None)
+
+
+@asynccontextmanager
+async def mcp_session(url):
+    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, read=None)) as http:
+        async with streamable_http_client(url, http_client=http) as (read, write, _):
+            async with ClientSession(read, write, read_timeout_seconds=LONG) as session:
+                await session.initialize()
+                yield session
+
+
+async def discover():
+    """Return ({tool_name: (url, tool)}, [server status]). First server wins on duplicate names."""
+    async def one(url):
+        try:
+            async with mcp_session(url) as s:
+                return url, (await asyncio.wait_for(s.list_tools(), 10)).tools, None
+        except BaseException as exc:  # unreachable server must not break the others
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            return url, [], repr(exc)[:200]
+    results = await asyncio.gather(*(one(u) for u in SERVERS))
+    tools, status = {}, []
+    for url, found, error in results:
+        status.append({'url': url, 'online': error is None, 'error': error,
+                       'tools': [{'name': t.name, 'description': t.description or ''} for t in found]})
+        for t in found:
+            tools.setdefault(t.name, (url, t))
+    status.append({'url': 'http://kuro-face/', 'name': 'Kuro face agent', 'online': face_online(),
+                   'error': None, 'tools': [{'name': MESSAGE_TOOL.name, 'description': MESSAGE_TOOL.description}]})
+    if face_online():
+        tools[MESSAGE_TOOL.name] = (None, MESSAGE_TOOL)  # url None = handled locally
+    return tools, status
+
+
+def encode_result(result):
+    """MCP CallToolResult -> JSON-able dict with images as data URLs."""
+    texts, images = [], []
+    for item in result.content:
+        if item.type == 'image':
+            images.append(f'data:{item.mimeType};base64,{item.data}')
+        elif item.type == 'text':
+            texts.append(item.text)
+    data = result.structuredContent
+    ok = not result.isError and not (isinstance(data, dict) and data.get('success') is False)
+    return {'ok': ok, 'data': data, 'text': '\n'.join(texts)[:4000], 'images': images}
+
+
+async def call_tool(tools, name, args):
+    if name not in tools:
+        return {'ok': False, 'data': None, 'text': f'Unknown or offline tool: {name}', 'images': []}
+    if name == MESSAGE_TOOL.name:
+        if not isinstance(args.get('message'), str) or not args['message'].strip():
+            return {'ok': False, 'data': None, 'text': 'message_person needs a message.', 'images': []}
+        timeout = min(max(int(args.get('timeout_s') or 60), 10), 180)
+        return await message_person(args['message'].strip()[:500], args.get('wait_for_reply', True), timeout)
+    try:
+        async with mcp_session(tools[name][0]) as s:
+            return encode_result(await s.call_tool(name, args, read_timeout_seconds=LONG))
+    except Exception as exc:
+        return {'ok': False, 'data': None, 'text': f'{type(exc).__name__}: {exc}', 'images': []}
+
+
+async def until_stopped(coro):
+    """Run coro, but return None as soon as STOP is set (cancelling coro)."""
+    task, stop = asyncio.ensure_future(coro), asyncio.ensure_future(STOP.wait())
+    try:
+        await asyncio.wait({task, stop}, return_when=asyncio.FIRST_COMPLETED)
+        return task.result() if task.done() else None
+    finally:
+        for t in (task, stop):
+            t.cancel()
+
+
+async def execute(tools, plan):
+    """Yield (event, payload). Steps run in order; a failing step ends the run unless stop_if_success
+    (search step: failure means 'not here', success jumps to on_found). repeat loops until Stop."""
+    async def run(steps, offset):
+        for i, step in enumerate(steps, offset):
+            yield 'step', {'index': i}
+            result = await until_stopped(call_tool(tools, step['tool'], step['args']))
+            if result is None:
+                yield 'stopped', {'index': i}
+                return
+            yield 'result', {'index': i, **result}
+            if step.get('stop_if_success'):
+                if result['ok']:
+                    yield 'found', {'index': i}
+                    return
+            elif not result['ok']:
+                yield 'failed', {'index': i}
+                return
+
+    steps, on_found = plan['plan'], plan.get('on_found', [])
+    while True:
+        outcome = 'done'
+        async for event, payload in run(steps, 0):
+            if event in ('stopped', 'failed', 'found'):
+                outcome = event
+            yield event, payload
+        if outcome == 'found':
+            async for event, payload in run(on_found, len(steps)):
+                yield event, payload
+            return
+        if outcome != 'done' or not plan.get('repeat') or not steps:
+            return
+        yield 'loop', {}
+
+
+STEP_SCHEMA = {'type': 'object', 'additionalProperties': False,
+               'required': ['tool', 'args_json', 'note', 'stop_if_success'],
+               'properties': {'tool': {'type': 'string'},
+                              'args_json': {'type': 'string', 'description': 'JSON object of tool arguments'},
+                              'note': {'type': 'string', 'description': 'short human label for this step'},
+                              'stop_if_success': {'type': 'boolean'}}}
+PLAN_SCHEMA = {'name': 'kuro_task', 'strict': True, 'schema': {
+    'type': 'object', 'additionalProperties': False, 'required': ['reply', 'plan', 'on_found', 'repeat'],
+    'properties': {'reply': {'type': 'string'}, 'repeat': {'type': 'boolean'},
+                   'plan': {'type': 'array', 'items': STEP_SCHEMA},
+                   'on_found': {'type': 'array', 'items': STEP_SCHEMA}}}}
+
+SYSTEM = """You are Kuro, the Black Ping team's domestic mobile manipulator robot (RoboCup@Home).
+Users chat with you in plain words. Turn each request into a task plan using ONLY the tools below,
+then it is sent to the robot. Saved navigation regions (exact names): {regions}.
+
+Tools (name, description, input schema):
+{tools}
+
+Rules:
+- "reply": one or two friendly sentences telling the user what you will do (or answering them).
+- "plan": ordered tool calls. args_json must be a JSON object matching the tool's input schema.
+- Empty plan for chit-chat, questions you can answer, or when you must ask a clarifying question.
+- Picture of a place: navigate_to_region there, set_neck_view front_view, wait_for_neck front_view,
+  then get_camera_image. Picture of what you see now: just get_camera_image.
+- Finding an object: for each likely region, navigate_to_region then detect_object with
+  stop_if_success=true. Put follow-up steps in "on_found" (always get_detection_image; add pickup
+  only if the user asked you to bring or pick it). stop_if_success is only for search steps.
+- Patrol / guard / keep watching: a loop over regions with get_camera_image at each, repeat=true.
+- Never plan pick_object or arm motion unless the user explicitly asks to pick up, bring, or move something.
+- To tell, ask or notify people near the robot (ask someone for help, pass on a message), use
+  message_person with one polite sentence addressed to them. If the user names a place or person's
+  location, navigate there first. Messages relayed from the robot appear as
+  "[Relayed by Kuro from someone at the robot]"; answer or act on them like any request.
+- If a needed capability is not in the tool list, say so in reply and leave the plan empty."""
+
+
+def tool_digest(tools):
+    return '\n'.join(f'- {n}: {t.description} | {json.dumps(t.inputSchema.get("properties", {}))}'
+                     for n, (_, t) in tools.items())
+
+
+async def make_plan(tools, messages):
+    client = AsyncOpenAI()
+    system = SYSTEM.format(regions=REGIONS, tools=tool_digest(tools) or '(robot offline: no tools)')
+    response = await client.chat.completions.create(
+        model=MODEL, messages=[{'role': 'system', 'content': system}, *messages],
+        response_format={'type': 'json_schema', 'json_schema': PLAN_SCHEMA})
+    plan = json.loads(response.choices[0].message.content)
+    for step in plan['plan'] + plan['on_found']:
+        try:
+            step['args'] = json.loads(step.pop('args_json') or '{}')
+        except json.JSONDecodeError:
+            step['args'] = {}
+    return plan
+
+
+def sse(event, payload):
+    return f'event: {event}\ndata: {json.dumps(payload)}\n\n'
+
+
+def log(kind, **data):
+    """Append one line to the task log; pictures are counted, not stored. Never breaks a task."""
+    # ponytail: no rotation; logrotate or a size cap if it grows
+    if 'images' in data:
+        data['images'] = len(data['images'])
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open('a') as f:
+            f.write(json.dumps({'time': time.strftime('%Y-%m-%dT%H:%M:%S'), 'kind': kind, **data}, default=str) + '\n')
+    except OSError as exc:
+        print('Task log not written:', exc)
+
+
+def validate_plan(tools, plan):
+    """A plan coming back from the browser: known tools, object args, sane size. Returns a clean copy."""
+    clean = {'reply': str(plan.get('reply', '')), 'repeat': bool(plan.get('repeat')), 'plan': [], 'on_found': []}
+    for key in ('plan', 'on_found'):
+        steps = plan.get(key) or []
+        if not isinstance(steps, list):
+            raise ValueError(f'{key} must be a list')
+        for step in steps:
+            if not isinstance(step, dict) or step.get('tool') not in tools:
+                raise ValueError(f'Unknown or offline tool: {step.get("tool") if isinstance(step, dict) else step!r}')
+            if not isinstance(step.get('args', {}), dict):
+                raise ValueError(f'Arguments for {step["tool"]} must be an object')
+            clean[key].append({'tool': step['tool'], 'args': step.get('args', {}), 'note': str(step.get('note', ''))[:200],
+                               'stop_if_success': bool(step.get('stop_if_success'))})
+    if len(clean['plan']) + len(clean['on_found']) > MAX_STEPS:
+        raise ValueError(f'A plan may have at most {MAX_STEPS} steps')
+    return clean
+
+
+async def run_events(tools, plan, request_text=''):
+    """Execute a plan as SSE lines, logging every result and the outcome."""
+    STOP.clear()
+    log('run', request=request_text, plan=plan)
+    outcome = 'done'
+    steps = plan['plan'] + plan['on_found']
+    async for event, payload in execute(tools, plan):
+        if event == 'result':
+            log('result', tool=steps[payload['index']]['tool'], **{k: v for k, v in payload.items() if k != 'data'})
+        elif event in ('found', 'failed', 'stopped'):
+            outcome = event
+        yield sse(event, payload)
+    log('outcome', request=request_text, outcome=outcome)
+
+
+@app.get('/api/tools')
+async def list_tools():
+    return (await discover())[1]
+
+
+@app.post('/api/chat')
+async def chat(body: dict):
+    """Plan a reply. With auto_run the plan runs at once; otherwise it waits for POST /api/run."""
+    messages = [{'role': m['role'], 'content': str(m['content'])} for m in body.get('messages', [])
+                if m.get('role') in ('user', 'assistant')][-20:]
+    request_text = next((m['content'] for m in reversed(messages) if m['role'] == 'user'), '')
+
+    async def stream():
+        try:
+            tools, _ = await discover()
+            plan = await make_plan(tools, messages)
+            log('plan', request=request_text, plan=plan, auto_run=bool(body.get('auto_run')))
+            yield sse('plan', plan)
+            if plan['plan'] and body.get('auto_run'):
+                async for line in run_events(tools, plan, request_text):
+                    yield line
+            elif plan['plan']:
+                yield sse('awaiting_approval', {})
+        except Exception as exc:
+            log('error', request=request_text, message=str(exc))
+            yield sse('error', {'message': f'{type(exc).__name__}: {exc}'})
+        yield sse('done', {})
+    return StreamingResponse(stream(), media_type='text/event-stream')
+
+
+@app.post('/api/run')
+async def run(body: dict):
+    """Run a plan the user approved (possibly with steps removed)."""
+    async def stream():
+        try:
+            tools, _ = await discover()
+            plan = validate_plan(tools, body.get('plan') or {})
+            async for line in run_events(tools, plan, str(body.get('request', ''))[:500]):
+                yield line
+        except Exception as exc:
+            log('error', message=str(exc))
+            yield sse('error', {'message': f'{type(exc).__name__}: {exc}'})
+        yield sse('done', {})
+    return StreamingResponse(stream(), media_type='text/event-stream')
+
+
+@app.post('/api/cancel')
+async def cancel(body: dict):
+    """The user declined a plan: only logged, nothing reached the robot."""
+    log('cancelled', request=str(body.get('request', ''))[:500])
+    return {'ok': True}
+
+
+async def read_tools(tools, names):
+    """Call read-only tools in parallel: {name: data or None}. A missing or failing tool gives None."""
+    names = [n for n in names if n in tools]
+    results = await asyncio.gather(*(call_tool(tools, n, {}) for n in names))
+    return {n: r for n, r in zip(names, results)}
+
+
+@app.get('/api/status')
+async def robot_status(parts: str = 'pose,image'):
+    """Pose and/or a fresh camera frame (parts=image for the live view); read-only tools only."""
+    tools, _ = await discover()
+    wanted = {'pose': 'get_robot_pose', 'image': 'get_camera_image'}
+    got = await read_tools(tools, [wanted[p] for p in parts.split(',') if p in wanted])
+    pose, camera = got.get('get_robot_pose'), got.get('get_camera_image')
+    return {'pose': pose['data'] if pose and pose['ok'] else None, 'pose_error': pose and not pose['ok'] and pose['text'],
+            'image': camera['images'][0] if camera and camera['ok'] and camera['images'] else None,
+            'image_error': camera and not camera['ok'] and camera['text']}
+
+
+def battery_estimate(now=None):
+    """Count BATTERY_HOURS down from the later of the Jetson's boot and the last 'Battery swapped'."""
+    # ponytail: a timer, not a sensor; replace with a get_battery tool reading the base's battery topic
+    now = now or time.time()
+    try:
+        start = now - float(Path('/proc/uptime').read_text().split()[0])
+    except (OSError, ValueError):
+        start = APP_STARTED
+    try:
+        start = max(start, float(BATTERY_FILE.read_text()))
+    except (OSError, ValueError):
+        pass
+    left = max(0., BATTERY_HOURS * 3600 - (now - start))
+    return {'percent': round(left / (BATTERY_HOURS * 36), 1), 'minutes_left': round(left / 60), 'estimated': True}
+
+
+@app.post('/api/battery/reset')
+async def battery_reset():
+    BATTERY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    BATTERY_FILE.write_text(str(time.time()))
+    log('battery_reset')
+    return battery_estimate()
+
+
+@app.get('/api/robot')
+async def robot_details():
+    """Pose, vision status (held object, neck) and battery for the status page."""
+    # ponytail: battery shows unknown until Kuro has a get_battery tool (or a topic behind one)
+    tools, _ = await discover()
+    got = await read_tools(tools, ['get_robot_pose', 'get_status', 'get_battery'])
+    data = {n: r['data'] if r['ok'] else None for n, r in got.items()}
+    return {'pose': data.get('get_robot_pose'), 'vision': data.get('get_status'),
+            'battery': data.get('get_battery') if 'get_battery' in tools else battery_estimate()}
+
+
+def read_map():
+    """The Nav2 map copied from robot-base: resolution and origin from map.yaml, waypoints from waypoints.xml."""
+    yaml = MAP_DIR / 'map.yaml'
+    if not yaml.exists():
+        return None
+    text = yaml.read_text()
+    resolution = re.search(r'^resolution:\s*([-\d.e]+)', text, re.M)
+    origin = re.search(r'^origin:\s*\[\s*([-\d.e]+)\s*,\s*([-\d.e]+)', text, re.M)
+    image = re.search(r'^image:\s*(\S+)', text, re.M)
+    waypoints = []
+    if (MAP_DIR / 'waypoints.xml').exists():
+        for point in ET.parse(MAP_DIR / 'waypoints.xml').getroot().iter('Waypoint'):
+            try:
+                waypoints.append({'name': point.findtext('Name', '').strip(), 'x': float(point.findtext('Pos_x')),
+                                  'y': float(point.findtext('Pos_y'))})
+            except (TypeError, ValueError):
+                continue  # a waypoint without coordinates
+    return {'resolution': float(resolution[1]) if resolution else .05,
+            'origin': [float(origin[1]), float(origin[2])] if origin else [0., 0.],
+            'image': MAP_DIR / (image[1].strip('\'"') if image else 'map.pgm'), 'waypoints': waypoints}
+
+
+@app.get('/api/map')
+async def map_info():
+    found = read_map()
+    if not found:
+        return {'available': False}
+    return {'available': True, 'resolution': found['resolution'], 'origin': found['origin'],
+            'waypoints': found['waypoints'], 'has_image': found['image'].is_file()}
+
+
+@app.get('/api/map.pgm')
+async def map_image():
+    found = read_map()
+    if not found or not found['image'].is_file():
+        return Response(status_code=404)
+    return FileResponse(found['image'], media_type='image/x-portable-graymap')
+
+
+@app.get('/api/tasks')
+async def recent_tasks(n: int = 10):
+    """The last n task outcomes from the task log, newest first."""
+    try:
+        lines = LOG.read_text().splitlines()[-2000:]
+    except OSError:
+        return []
+    out = []
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if entry.get('kind') in ('outcome', 'cancelled'):
+            out.append({'time': entry['time'], 'request': entry.get('request', ''), 'outcome': entry.get('outcome', 'cancelled')})
+            if len(out) >= min(n, 50):
+                break
+    return out
+
+
+@app.post('/api/transcribe')
+async def transcribe(request: Request):
+    """Browser microphone recording (raw webm/ogg/mp4 bytes) to text."""
+    audio = await request.body()
+    if not audio or len(audio) > MAX_AUDIO:
+        return Response('Recording is empty or larger than 25 MB.', status_code=400)
+    kind = request.headers.get('content-type', 'audio/webm').split(';')[0]
+    suffix = {'audio/ogg': 'ogg', 'audio/mp4': 'mp4', 'audio/mpeg': 'mp3', 'audio/wav': 'wav'}.get(kind, 'webm')
+    result = await AsyncOpenAI().audio.transcriptions.create(model=TRANSCRIBE_MODEL, file=(f'speech.{suffix}', audio, kind))
+    return {'text': result.text.strip()}
+
+
+@app.get('/api/face/inbox')
+async def face_inbox():
+    """Long-poll for the robot head: the next message to say aloud, or 204 after 25 s."""
+    global face_seen
+    face_seen = time.monotonic()
+    deadline = time.monotonic() + 25
+    try:
+        while True:  # skip messages whose task already timed out or was stopped
+            message = await asyncio.wait_for(FACE_INBOX.get(), max(deadline - time.monotonic(), .01))
+            if time.monotonic() < message['expires'] and (not message['wait_for_reply'] or message['id'] in PENDING):
+                return {k: v for k, v in message.items() if k != 'expires'}
+    except asyncio.TimeoutError:
+        return Response(status_code=204)
+    finally:
+        face_seen = time.monotonic()
+
+
+@app.post('/api/face/outbox')
+async def face_outbox(body: dict):
+    """A message from the robot head: a reply to message_person (reply_to) or one the person asked to send."""
+    text, reply_to, error = str(body.get('text', '')).strip()[:2000], body.get('reply_to'), bool(body.get('error'))
+    if not text:
+        return Response(status_code=400)
+    future = PENDING.get(reply_to)
+    if future and not future.done():
+        future.set_result((not error, text))
+    message = {'id': uuid.uuid4().hex, 'text': text, 'reply_to': reply_to, 'error': error}
+    if not reply_to:
+        RECENT.append(message)
+    for queue in SUBSCRIBERS:
+        queue.put_nowait(message)
+    return {'ok': True}
+
+
+@app.get('/api/events')
+async def events(request: Request):
+    """Browser stream of messages from the robot head."""
+    queue = asyncio.Queue()
+    for message in RECENT:  # the page skips ids it already has
+        queue.put_nowait(message)
+    SUBSCRIBERS.add(queue)
+
+    async def stream():
+        try:
+            while not await request.is_disconnected():
+                try:
+                    yield sse('face', await asyncio.wait_for(queue.get(), 15))
+                except asyncio.TimeoutError:
+                    yield 'event: ping\ndata: {}\n\n'  # the page reopens the stream when these stop (dead Tailscale link)
+        finally:
+            SUBSCRIBERS.discard(queue)
+    return StreamingResponse(stream(), media_type='text/event-stream')
+
+
+@app.post('/api/stop')
+async def stop():
+    STOP.set()
+    tools, _ = await discover()
+    names = [n for n in CANCEL_TOOLS if n in tools]
+    results = await asyncio.gather(*(call_tool(tools, n, {}) for n in names))
+    return {n: r['ok'] for n, r in zip(names, results)}
+
+
+app.mount('/', StaticFiles(directory=Path(__file__).with_name('static'), html=True), name='static')

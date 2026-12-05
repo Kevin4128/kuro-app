@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+openai>=1.40
+mcp>=1.25,<2
+httpx
+python-dotenv

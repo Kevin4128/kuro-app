@@ -1,0 +1,51 @@
+--- mcp_server.py.before-camera-image-20261204	2026-12-04 21:08:25.634957649 +0800
++++ mcp_server.py	2026-12-04 21:08:38.127123014 +0800
+@@ -14,7 +14,7 @@
+ from cv_bridge import CvBridge
+ from rclpy.executors import MultiThreadedExecutor
+ from rclpy.node import Node
+-from rclpy.qos import QoSProfile, DurabilityPolicy
++from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
+ from sensor_msgs.msg import Image as RosImage, JointState
+ from vision_interfaces.srv import DetectObject, DetectWavingCustomer
+ from std_srvs.srv import Trigger
+@@ -66,6 +66,8 @@
+         self.create_subscription(RosImage, crop_topic, self.receive_crop,
+             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+         self.create_subscription(JointState, '/joint_states', self.receive_neck, 10)
++        self.camera = None  # (monotonic receipt time, latest head RGB message)
++        self.create_subscription(RosImage, '/vision/color/image_raw', self.receive_camera, qos_profile_sensor_data)
+         self.neck_service_seen = self.neck_client.service_is_ready()
+         self.create_timer(.5, self.watch_neck_service)
+ 
+@@ -137,6 +139,18 @@
+         settled = window[-1]
+         return settled if abs(settled - target) <= NECK_TOLERANCE_DEG else None
+ 
++    def receive_camera(self, message):
++        self.camera = (time.monotonic(), message)
++
++    def camera_png(self, max_age_s=2.):
++        latest = self.camera
++        if latest is None or time.monotonic() - latest[0] > max_age_s:
++            raise ValueError('No fresh head camera frame on /vision/color/image_raw')
++        ok, encoded = cv2.imencode('.png', CvBridge().imgmsg_to_cv2(latest[1], 'bgr8'))
++        if not ok:
++            raise RuntimeError('Could not encode the camera frame')
++        return encoded.tobytes()
++
+     def receive_crop(self, message):
+         with self.crop_lock:
+             self.crop = message
+@@ -480,6 +494,11 @@
+         """Return the last successful detection's cropped image. Failed/new pending requests do not clear this image; use get_status for its observation timestamp."""
+         return Image(data=bridge.crop_png(), format='png')
+ 
++    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, idempotentHint=True))
++    def get_camera_image() -> Image:
++        """Return the latest full head RGB camera frame (what Kuro currently sees). No motion. Use set_neck_view first to aim the head."""
++        return Image(data=bridge.camera_png(), format='png')
++
+     return server
+ 
+ 

@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="en" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kuro · Black Ping</title>
+<meta name="description" content="Chat with Kuro, Team Black Ping's home robot. Ask for a task in plain words and Kuro plans it and carries it out.">
+<meta name="theme-color" content="#d9f5f8">
+<link rel="icon" href="kuro.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Poster palette: aqua sea, Kuro pink, navy ink, title yellow. */
+  --ink: #1d2b4f; --muted: #46557a; --line: #d4ecef;
+  --sea-0: #ecfbfd; --sea-1: #cdeff3; --sea-2: #a9e1e8;
+  --action: #d9506f; --pink: #f28fa6; --pink-soft: #fde6ec; --cyan: #7ee8f2; --yellow: #ffd84d;
+  --surface: #ffffff; --surface-2: #f4fbfc;
+  --ok: #1e8a57; --bad: #c4314b; --run: #9a6200;
+  --r-sm: 10px; --r-md: 16px; --r-lg: 24px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --ease: cubic-bezier(.2,.8,.2,1); --ease-enter: cubic-bezier(.22,1,.36,1);
+  --m-in: 150ms; --m-out: 120ms; --m-press: 90ms; --m-panel: 200ms;
+  --shadow: 0 1px 2px #1d2b4f0f, 0 8px 24px #1d2b4f12;
+  --col: 780px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font: 15px/1.55 Inter, system-ui, sans-serif; color: var(--ink); display: flex; overflow: hidden;
+  background:
+    radial-gradient(circle at 7% 88%, #ffffff8c 0 14px, transparent 15px),
+    radial-gradient(circle at 11% 81%, #ffffff66 0 7px, transparent 8px),
+    radial-gradient(circle at 93% 16%, #ffffff73 0 18px, transparent 19px),
+    radial-gradient(circle at 89% 24%, #ffffff59 0 8px, transparent 9px),
+    radial-gradient(circle at 68% 94%, #ffffff66 0 11px, transparent 12px),
+    linear-gradient(180deg, var(--sea-0) 0%, var(--sea-1) 55%, var(--sea-2) 100%);
+  background-attachment: fixed;
+}
+h1, h2, h3 { font-family: Fredoka, Inter, sans-serif; font-weight: 600; margin: 0; line-height: 1.15; }
+button, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; }
+:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: fixed; left: var(--s4); top: -60px; z-index: 50; background: var(--ink); color: #fff; padding: var(--s3) var(--s4); border-radius: var(--r-sm); text-decoration: none; }
+.skip:focus { top: var(--s4); }
+
+/* One button pair: filled primary in the action pink, quiet secondary. */
+.btn {
+  min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+  padding: 0 var(--s4); border-radius: 999px; font-weight: 600;
+  transition: transform var(--m-out) var(--ease), background-color var(--m-out) var(--ease), border-color var(--m-out) var(--ease);
+}
+.btn--primary { background: var(--action); color: #fff; }
+.btn--secondary { background: var(--surface); border: 1.5px solid var(--line); color: var(--ink); }
+.btn--icon { width: 44px; padding: 0; }
+.btn:disabled { background: #d9b5bf; cursor: default; }
+@media (hover: hover) and (pointer: fine) {
+  .btn:not(:disabled):hover { transform: translateY(-1px); transition-duration: var(--m-in); }
+  .btn--primary:not(:disabled):hover { background: color-mix(in srgb, var(--action) 86%, var(--ink)); }
+  .btn--secondary:hover { border-color: var(--pink); background: var(--pink-soft); }
+}
+.btn:not(:disabled):active { transform: translateY(1px) scale(.985); transition-duration: var(--m-press); }
+
+/* Sidebar */
+aside {
+  width: 288px; flex-shrink: 0; display: flex; flex-direction: column; gap: var(--s4); padding: var(--s5) var(--s4);
+  background: #ffffffc2; backdrop-filter: blur(10px); border-right: 1px solid #ffffff; overflow-y: auto; z-index: 20;
+}
+.brand { display: flex; align-items: center; gap: var(--s3); }
+.brand .face { width: 64px; height: 64px; flex-shrink: 0; }
+.brand h1 {
+  font-size: 32px; font-weight: 700; color: var(--yellow);
+  -webkit-text-stroke: 1.5px var(--ink); paint-order: stroke fill; text-shadow: 2px 3px 0 var(--pink);
+}
+.mood { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-top: 2px; }
+.mood::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); }
+.mood[data-mood="error"]::before { background: var(--bad); }
+.mood[data-mood="working"]::before, .mood[data-mood="searching"]::before, .mood[data-mood="thinking"]::before { background: var(--yellow); }
+.team-name { font: 600 13px Fredoka, sans-serif; color: var(--ink); margin-top: 2px; }
+.event { display: inline-block; align-self: flex-start; padding: 2px var(--s3); border-radius: 999px; background: var(--ink); color: #fff; font: 500 12px Fredoka, sans-serif; letter-spacing: .4px; }
+.section-title { font: 600 13px Fredoka, sans-serif; color: var(--action); text-transform: uppercase; letter-spacing: 1px; margin-top: var(--s2); }
+details.server { background: var(--surface); border-radius: var(--r-sm); border: 1px solid var(--line); }
+details.server + details.server { margin-top: var(--s2); }
+details.server summary { min-height: 44px; padding: 0 var(--s3); cursor: pointer; font-weight: 600; font-size: 13px; list-style: none; display: flex; align-items: center; gap: var(--s2); }
+details.server summary::-webkit-details-marker { display: none; }
+details.server summary::after { content: '›'; margin-left: auto; color: var(--muted); font-size: 18px; }
+details.server[open] summary::after { transform: rotate(90deg); }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #aab4c8; flex-shrink: 0; }
+.dot.on { background: var(--ok); box-shadow: 0 0 0 3px #1e8a5729; }
+details.server ul { margin: 0; padding: 0 var(--s3) var(--s3); list-style: none; }
+details.server li { font: 12px ui-monospace, monospace; padding: 3px 0; }
+details.server li span { display: block; font: 11.5px/1.4 Inter, sans-serif; color: var(--muted); }
+.server-err { font-size: 11.5px; color: var(--bad); padding: 0 var(--s3) var(--s2); word-break: break-all; }
+.team { margin-top: auto; font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+/* Main column */
+main { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; }
+.topbar { display: none; }
+#chat { flex: 1; overflow-y: auto; padding: var(--s6) var(--s5) var(--s3); scroll-behavior: smooth; }
+.col { width: 100%; max-width: var(--col); margin: 0 auto; }
+
+.empty { text-align: center; padding-top: 9vh; }
+.empty .face { width: 120px; height: 120px; }
+.empty h2 {
+  font-size: 52px; font-weight: 700; margin-top: var(--s4); color: var(--yellow);
+  -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; text-shadow: 3px 4px 0 var(--pink);
+}
+.empty p { color: var(--muted); margin: var(--s2) 0 var(--s5); font-size: 16px; }
+.chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); max-width: 560px; margin: 0 auto; }
+.chip { justify-content: flex-start; text-align: left; border-radius: var(--r-md); min-height: 56px; padding: var(--s3) var(--s4); font-weight: 500; box-shadow: var(--shadow); }
+.chip small { display: block; color: var(--muted); font-weight: 400; font-size: 12.5px; }
+
+/* Entrance: once on load, the greeting rises, then the rest fades up 12px. */
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+.enter > * { animation: rise 520ms var(--ease-enter) both; }
+.enter > :nth-child(2) { animation-delay: 80ms; animation-duration: 700ms; }
+.enter > :nth-child(3) { animation-delay: 300ms; }
+.enter > :nth-child(4) { animation-delay: 360ms; }
+
+.msg { display: flex; gap: var(--s3); margin-bottom: var(--s5); }
+.msg.flash { outline: 2px solid var(--pink); outline-offset: 6px; border-radius: var(--r-sm); transition: outline-color 1.5s var(--ease); }
+.msg.user { justify-content: flex-end; }
+.bubble { background: var(--ink); color: #fff; border-radius: 18px 18px 4px 18px; max-width: 78%; padding: 10px var(--s4); white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg .face { width: 40px; height: 40px; flex-shrink: 0; }
+.body { flex: 1; min-width: 0; padding-top: 2px; }
+.name { font: 600 14px Fredoka, sans-serif; color: var(--action); }
+.reply { white-space: pre-wrap; }
+.relay { display: inline-block; background: var(--pink-soft); border-radius: 4px 18px 18px 18px; padding: 10px var(--s4); white-space: pre-wrap; overflow-wrap: anywhere; }
+.error { color: var(--bad); font-weight: 500; margin-top: var(--s2); }
+
+.task { margin-top: var(--s3); background: var(--surface); border-radius: var(--r-md); padding: var(--s4); box-shadow: var(--shadow); }
+.task-head { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s2); flex-wrap: wrap; }
+.task-head h3 { font-size: 17px; }
+.tag { padding: 2px 10px; border-radius: 999px; background: var(--pink-soft); color: var(--action); font-size: 12px; font-weight: 600; }
+.task-state { margin-left: auto; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.sub { font: 600 12px Fredoka, sans-serif; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin: var(--s3) 0 var(--s1); }
+ol.steps { list-style: none; margin: 0; padding: 0; }
+ol.steps > li { border-top: 1px solid var(--line); padding: 10px 0; }
+ol.steps > li:first-child { border-top: 0; }
+.step-row { display: flex; align-items: center; gap: var(--s3); }
+.num { width: 24px; height: 24px; border-radius: 50%; background: var(--sea-1); display: grid; place-items: center; font: 600 12px Fredoka, sans-serif; flex-shrink: 0; }
+.note { flex: 1; min-width: 0; }
+.note code { display: block; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status { font-size: 11px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: #edf0f5; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; }
+.status.running { background: #fff1cc; color: var(--run); }
+.status.done { background: #d9f3e6; color: var(--ok); }
+.status.failed { background: #fbe0e5; color: var(--bad); }
+.result { margin: var(--s2) 0 0 36px; font-size: 13px; }
+.result pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.45 ui-monospace, monospace; color: #33405f; max-height: 132px; overflow: auto; background: var(--surface-2); padding: var(--s2) 10px; border-radius: var(--r-sm); }
+.shot { display: block; margin-top: var(--s2); border-radius: var(--r-sm); overflow: hidden; cursor: zoom-in; width: fit-content; max-width: 100%; }
+.shot img { display: block; max-width: 100%; max-height: 340px; transition: transform 400ms var(--ease); }
+@media (hover: hover) and (pointer: fine) { .shot:hover img { transform: scale(1.03); transition-duration: 600ms; } }
+
+/* Composer */
+.composer { padding: var(--s2) var(--s5) var(--s4); }
+.box { display: flex; align-items: flex-end; gap: var(--s2); background: var(--surface); border-radius: var(--r-lg); padding: var(--s2) var(--s2) var(--s2) var(--s4); box-shadow: var(--shadow); border: 1.5px solid transparent; transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease); }
+.box:focus-within { border-color: var(--action); box-shadow: var(--shadow), 0 0 0 3px #d9506f26; }
+textarea { flex: 1; border: 0; outline: 0; resize: none; padding: 10px 0; max-height: 160px; background: transparent; line-height: 1.5; }
+textarea::placeholder { color: #6b7896; }
+.btn--stop { background: var(--ink); color: #fff; }
+[hidden] { display: none !important; }
+.hint-row { display: flex; align-items: center; justify-content: center; gap: var(--s4); margin-top: var(--s2); flex-wrap: wrap; }
+.hint { font-size: 12px; color: var(--muted); margin: 0; }
+.switch { display: inline-flex; align-items: center; gap: var(--s2); min-height: 44px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.switch input { appearance: none; width: 36px; height: 20px; border-radius: 999px; background: #b7c2d4; position: relative; margin: 0; cursor: pointer; transition: background-color var(--m-in) var(--ease); }
+.switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform 180ms var(--ease); }
+.switch input:checked { background: var(--action); }
+.switch input:checked::after { transform: translateX(16px); }
+.btn--small { min-height: 32px; padding: 0 var(--s3); font-size: 12.5px; }
+#mic[aria-pressed="true"] { background: var(--action); color: #fff; border-color: var(--action); }
+.now { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); padding: var(--s3); }
+.now-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.now-head .section-title { margin: 0; }
+.now-shot { margin-top: var(--s2); width: 100%; }
+.now-shot img { width: 100%; max-height: 160px; object-fit: cover; }
+.now-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px var(--s3); margin: var(--s2) 0 0; font-size: 12.5px; }
+.now-facts dt { color: var(--muted); }
+.now-facts dd { margin: 0; overflow-wrap: anywhere; }
+.task-actions { display: flex; gap: var(--s2); margin-top: var(--s3); }
+.remove { width: 32px; height: 32px; border-radius: 50%; color: var(--muted); display: grid; place-items: center; flex-shrink: 0; }
+.remove:hover { background: var(--pink-soft); color: var(--action); }
+
+dialog { border: 0; padding: 0; border-radius: var(--r-md); background: transparent; max-width: 95vw; }
+dialog::backdrop { background: #1d2b4fd9; }
+dialog img { display: block; max-width: 95vw; max-height: 90vh; border-radius: var(--r-md); }
+
+/* Kuro's face: same head as the robot's display, eyes switched by data-mood.
+   States follow the head's robot_states: idle, needs-input, thinking, speaking, working, searching, error, sleeping (+ happy). */
+.face { overflow: visible; }
+.face .eyes, .face .mouth, .face .dots, .face .zz { display: none; }
+.face * { transform-box: fill-box; transform-origin: center; }
+.face[data-mood="idle"] .e-arc, .face[data-mood="happy"] .e-arc, .face[data-mood="speaking"] .e-arc,
+.face[data-mood="needs-input"] .e-dot, .face[data-mood="thinking"] .e-dot, .face[data-mood="searching"] .e-dot,
+.face[data-mood="working"] .e-flat, .face[data-mood="error"] .e-x, .face[data-mood="sleeping"] .e-shut,
+.face[data-mood="speaking"] .mouth, .face[data-mood="thinking"] .dots, .face[data-mood="sleeping"] .zz { display: inline; }
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+@keyframes look-up { to { transform: translate(-2px, -2px); } }
+@keyframes bob-dot { 0%, 100% { transform: translateY(0); opacity: .5; } 50% { transform: translateY(-3px); opacity: 1; } }
+@keyframes talk { 0%, 100% { transform: scaleX(.4); } 50% { transform: scaleX(1); } }
+@keyframes nod { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(1.5px); } }
+@keyframes scan { 0%, 100% { transform: translateX(-3px); } 50% { transform: translateX(3px); } }
+@keyframes hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-4px); } }
+@keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+@keyframes drift { from { transform: translate(0, 0); opacity: 0; } 30% { opacity: 1; } to { transform: translate(4px, -8px); opacity: 0; } }
+.face[data-mood="idle"] .e-arc, .face[data-mood="speaking"] .e-arc { animation: blink 5s linear infinite; }
+.face[data-mood="needs-input"] .e-dot { animation: blink 3s linear infinite; }
+.face[data-mood="thinking"] .e-dot { animation: look-up 400ms var(--ease) forwards; }
+.face[data-mood="thinking"] .dots circle { animation: bob-dot 1.1s ease-in-out infinite; }
+.face[data-mood="thinking"] .dots circle:nth-child(2) { animation-delay: .15s; }
+.face[data-mood="thinking"] .dots circle:nth-child(3) { animation-delay: .3s; }
+.face[data-mood="speaking"] .mouth { animation: talk 360ms ease-in-out infinite; }
+.face[data-mood="working"] .head { animation: nod 1.2s ease-in-out infinite; }
+.face[data-mood="searching"] .e-dot { animation: scan 1.6s ease-in-out infinite; }
+.face[data-mood="happy"] .head { animation: hop 700ms var(--ease) 2; }
+.face[data-mood="happy"] .e-arc { transform: scale(1.15); }
+.face[data-mood="error"] .head { animation: shake 400ms ease-in-out 2; }
+.face[data-mood="sleeping"] .zz { animation: drift 2.4s linear infinite; }
+
+/* Phone: the sidebar becomes a sheet behind a menu button. */
+/* Robot status page */
+body.status-open #chat, body.status-open .composer { display: none; }
+#status-page { flex: 1; overflow-y: auto; padding: var(--s5); }
+.status-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s4); }
+.status-head h2 { font: 600 28px Fredoka, sans-serif; margin: 0; }
+.status-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr); gap: var(--s4); align-items: start; }
+.status-col { display: grid; gap: var(--s4); min-width: 0; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s4); box-shadow: var(--shadow); min-width: 0; }
+.card h3 { font: 600 17px Fredoka, sans-serif; margin: 0 0 var(--s3); }
+.map-wrap { position: relative; background: var(--surface-2); border-radius: var(--r-sm); overflow: hidden; }
+#map { display: block; width: 100%; height: auto; cursor: crosshair; }
+.map-empty { margin: 0; padding: var(--s6) var(--s4); text-align: center; color: var(--muted); font-size: 13.5px; }
+.map-empty code { display: block; margin-top: var(--s2); font-size: 12px; word-break: break-all; }
+.go-list { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
+.go-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); padding: var(--s3); border-radius: var(--r-sm); background: var(--pink-soft); font-weight: 600; font-size: 14px; }
+.go-confirm span { margin-right: auto; }
+.live-shot { width: 100%; position: relative; }
+.live-shot img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: var(--surface-2); }
+.badge, .live-badge { position: absolute; left: var(--s3); bottom: var(--s3); background: #1d2b4fcc; color: #fff; font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; }
+.live-badge { top: var(--s3); bottom: auto; background: var(--bad); }
+dialog { position: relative; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: var(--s2) var(--s4); margin: 0; font-size: 13.5px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.facts dd.unknown { font-weight: 400; color: var(--muted); }
+.meter { display: inline-block; width: 64px; height: 8px; border-radius: 4px; background: var(--line); vertical-align: middle; margin-right: var(--s2); overflow: hidden; }
+.battery-reset { display: flex; margin-top: var(--s2); }
+.meter i { display: block; height: 100%; background: var(--ok); }
+.sys, .tasks { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
+.sys li { display: flex; align-items: center; gap: var(--s2); padding: 6px 0; }
+.sys li small { margin-left: auto; color: var(--muted); }
+.sys .err { display: block; color: var(--bad); font-size: 12px; padding: 0 0 6px 17px; overflow-wrap: anywhere; }
+.tasks button { width: 100%; min-height: 44px; display: flex; align-items: center; gap: var(--s3); text-align: left; padding: 6px var(--s2); border-radius: var(--r-sm); font-size: 13.5px; }
+.tasks button:hover { background: var(--surface-2); }
+.tasks .req { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tasks time { color: var(--muted); font-size: 12px; flex-shrink: 0; }
+.tasks .empty-note { color: var(--muted); padding: 6px 0; }
+.now-full { width: 100%; margin-top: var(--s3); }
+@media (max-width: 1100px) { .status-grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  #status-page { padding: var(--s3); }
+  .status-head h2 { font-size: 22px; }
+}
+
+/* Phones, and phones in landscape (short screens) */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  aside { position: fixed; inset: 0 auto 0 0; width: min(320px, 88vw); transform: translateX(-100%); transition: transform var(--m-panel) var(--ease); box-shadow: 0 0 40px #1d2b4f33; visibility: hidden; }
+  body.menu-open aside { transform: none; visibility: visible; }
+  .topbar { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); background: #ffffffb3; backdrop-filter: blur(8px); }
+  .topbar .face { width: 32px; height: 32px; }
+  .topbar strong { font: 600 18px Fredoka, sans-serif; }
+  #chat { padding: var(--s4) var(--s3) var(--s2); }
+  .composer { padding: var(--s2) var(--s3) var(--s3); }
+  .empty { padding-top: 4vh; }
+  .empty h2 { font-size: 42px; }
+  .chips { grid-template-columns: 1fr; }
+  .bubble { max-width: 88%; }
+  .result { margin-left: 0; }
+  aside { background: #fffffff5; }
+  body.menu-open main::after { content: ''; position: fixed; inset: 0; background: #1d2b4f40; z-index: 10; }
+  .empty .face { width: 88px; height: 88px; }
+  .msg .face { width: 32px; height: 32px; }
+  .task { margin-left: -44px; }  /* full width under the small face */
+  .hint { display: none; }
+  .hint-row { margin-top: 0; }
+  .composer:focus-within .hint-row { display: none; }
+  textarea { font-size: 16px; }
+  .go-confirm span { flex-basis: 100%; }
+}
+@media (pointer: coarse) {
+  .remove { width: 44px; height: 44px; margin-right: -6px; }
+  .btn--small { min-height: 40px; }
+}
+textarea:focus-visible { outline: none; }  /* the box around it shows focus */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#input">Skip to the message box</a>
+<aside id="sidebar" aria-label="Kuro and its capabilities">
+  <div class="brand">
+    <svg class="face live" data-mood="idle" viewBox="0 0 64 64" role="img" aria-label="Kuro's face"></svg>
+    <div><h1>Kuro</h1><div class="team-name">Team Black Ping</div><div class="mood" id="mood" data-mood="idle" aria-live="polite">Ready</div></div>
+  </div>
+  <span class="event">AI Robotics Challenge 2026 · @Home</span>
+  <button class="btn btn--secondary" id="new" type="button">＋ Start a new chat</button>
+  <section class="now" aria-labelledby="now-title">
+    <div class="now-head"><h2 class="section-title" id="now-title">Kuro now</h2>
+      <button class="btn btn--secondary btn--small" id="refresh" type="button">Refresh view</button></div>
+    <button class="shot now-shot" id="now-shot" type="button" aria-label="Open the live camera view" hidden><img alt="Kuro's latest camera picture"></button>
+    <dl class="now-facts">
+      <dt>Room</dt><dd id="now-room">Unknown</dd>
+      <dt>Pose</dt><dd id="now-pose">Unknown</dd>
+      <dt>Doing</dt><dd id="now-doing">Nothing</dd>
+    </dl>
+    <button class="btn btn--primary btn--small now-full" id="open-status" type="button">Full robot status</button>
+  </section>
+  <h2 class="section-title">Capabilities</h2>
+  <div id="servers"><span class="mood">Asking Kuro what it can do</span></div>
+  <button class="btn btn--secondary btn--small" id="server-settings" type="button" hidden>Server address</button>
+  <div class="team">Kevin Chew Ken Yi · Lee Jian Fook · Lim Zi Quan · Sim Sheng Wei<br>Mentor · Dr Danny Ng Wee Kiat<br>Netizen Robotics · UTAR</div>
+</aside>
+
+<main>
+  <div class="topbar">
+    <button class="btn btn--icon" id="menu" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open the capabilities menu">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <svg class="face live" data-mood="idle" viewBox="0 0 64 64" aria-hidden="true"></svg>
+    <strong>Kuro</strong>
+  </div>
+  <div id="chat"><div class="col" id="log"></div></div>
+  <section id="status-page" aria-labelledby="status-title" hidden>
+    <div class="status-head">
+      <h2 id="status-title">Robot status</h2>
+      <button class="btn btn--secondary" id="close-status" type="button">← Back to chat</button>
+    </div>
+    <div class="status-grid">
+      <div class="status-col">
+      <article class="card map-card" aria-labelledby="map-title">
+        <h3 id="map-title">Map</h3>
+        <div class="map-wrap"><canvas id="map" aria-label="Map of the arena with Kuro's position and the waypoints"></canvas>
+          <p class="map-empty" id="map-empty" hidden></p></div>
+        <div class="go-confirm" id="go-confirm" hidden></div>
+        <div class="go-list" id="go-list" aria-label="Drive Kuro to a waypoint"></div>
+      </article>
+      <article class="card" aria-labelledby="tasks-title">
+        <h3 id="tasks-title">Recent tasks</h3>
+        <ul class="tasks" id="tasks"></ul>
+      </article>
+      </div>
+      <div class="status-col">
+      <article class="card" aria-labelledby="live-title">
+        <h3 id="live-title">Live view</h3>
+        <button class="shot live-shot" id="live-open" type="button" aria-label="Open the live camera view"><img alt="Kuro's latest camera picture"><span class="badge">▶ Watch live</span></button>
+      </article>
+      <article class="card" aria-labelledby="kuro-title">
+        <h3 id="kuro-title">Kuro</h3>
+        <dl class="facts" id="kuro-facts"></dl>
+      </article>
+      <article class="card" aria-labelledby="sys-title">
+        <h3 id="sys-title">Systems</h3>
+        <ul class="sys" id="sys"></ul>
+      </article>
+      </div>
+    </div>
+  </section>
+  <div class="composer col">
+    <form class="box" id="form">
+      <label class="sr-only" for="input">Message Kuro</label>
+      <textarea id="input" rows="1" placeholder="Ask Kuro to do something"></textarea>
+      <button type="button" class="btn btn--icon btn--secondary" id="mic" aria-label="Speak your message" aria-pressed="false" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+      </button>
+      <button type="button" class="btn btn--icon btn--stop" id="stop" aria-label="Stop Kuro" hidden>
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="3" fill="currentColor"/></svg>
+      </button>
+      <button class="btn btn--icon btn--primary" id="send" aria-label="Send the message">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+      </button>
+    </form>
+    <div class="hint-row">
+      <label class="switch"><input type="checkbox" id="ask" checked> <span>Ask before running</span></label>
+      <p class="hint">Kuro plans each task with OpenAI, then runs it on the robot. Stop halts driving and arm motion.</p>
+    </div>
+  </div>
+</main>
+<dialog id="viewer" aria-label="Full-size picture"><img alt="Full-size camera picture"><span class="live-badge" hidden>● Live</span></dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const log = $('#log'), input = $('#input'), send = $('#send'), stopBtn = $('#stop'), viewer = $('#viewer');
+const SUGGESTIONS = [
+  ['Take a picture of the kitchen', 'Drives there and sends a photo'],
+  ['Help me find my bottle', 'Searches room by room'],
+  ['Act as a patrol robot', 'Loops the rooms until you stop it'],
+  ['What can you do?', 'Lists Kuro’s skills'],
+];
+const MOOD_TEXT = { idle: 'Ready', 'needs-input': 'Listening', thinking: 'Thinking', speaking: 'Talking',
+  working: 'Working', searching: 'Looking around', happy: 'Done!', error: 'Something went wrong', sleeping: 'Sleeping' };
+const SLEEP_AFTER = 120000;
+let history = JSON.parse(localStorage.getItem('kuro-chat') || '[]');
+let busy = false, mood = 'idle', moodTimer, sleepTimer;
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+// --- Kuro's face -------------------------------------------------------------
+const FACE = `
+  <g class="head">
+    <rect x="6" y="8" width="52" height="46" rx="14" fill="#f28fa6" stroke="#1d2b4f" stroke-width="3"/>
+    <rect x="14" y="16" width="36" height="28" rx="8" fill="#1d2b4f"/>
+    <g class="eyes e-arc" fill="none" stroke="#7ee8f2" stroke-width="3.5" stroke-linecap="round"><path d="M20 33q5-8 10 0M34 33q5-8 10 0"/></g>
+    <g class="eyes e-dot" fill="#7ee8f2"><circle cx="25" cy="29" r="3.6"/><circle cx="39" cy="29" r="3.6"/></g>
+    <g class="eyes e-flat" stroke="#7ee8f2" stroke-width="3.5" stroke-linecap="round"><path d="M20 30h10M34 30h10"/></g>
+    <g class="eyes e-x" stroke="#ff8a9e" stroke-width="3" stroke-linecap="round"><path d="M21 25l7 7M28 25l-7 7M36 25l7 7M43 25l-7 7"/></g>
+    <g class="eyes e-shut" fill="none" stroke="#7ee8f2" stroke-width="3" stroke-linecap="round"><path d="M20 29q5 5 10 0M34 29q5 5 10 0"/></g>
+    <rect class="mouth" x="27" y="37" width="10" height="3" rx="1.5" fill="#7ee8f2"/>
+    <g class="dots" fill="#7ee8f2"><circle cx="26" cy="39" r="1.6"/><circle cx="32" cy="39" r="1.6"/><circle cx="38" cy="39" r="1.6"/></g>
+  </g>
+  <rect x="26" y="54" width="12" height="6" rx="2" fill="#1d2b4f"/>
+  <text class="zz" x="50" y="12" font-family="Fredoka, sans-serif" font-weight="700" font-size="12" fill="#1d2b4f">z</text>`;
+
+function face(cls, live) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 64 64');
+  svg.setAttribute('class', 'face' + (live ? ' live' : '') + (cls ? ' ' + cls : ''));
+  svg.setAttribute('aria-hidden', 'true');
+  svg.dataset.mood = live ? mood : 'idle';
+  svg.innerHTML = FACE;
+  return svg;
+}
+document.querySelectorAll('svg.face').forEach(s => s.innerHTML = FACE);
+
+// One mood for every live face; `back` returns to idle after that many ms.
+function setMood(next, back) {
+  clearTimeout(moodTimer);
+  mood = next;
+  document.querySelectorAll('svg.face.live').forEach(s => s.dataset.mood = next);
+  const label = $('#mood'); label.dataset.mood = next; label.textContent = MOOD_TEXT[next];
+  if (back) moodTimer = setTimeout(() => setMood(document.activeElement === input ? 'needs-input' : 'idle'), back);
+  clearTimeout(sleepTimer);
+  if (!busy) sleepTimer = setTimeout(() => setMood('sleeping'), SLEEP_AFTER);
+}
+const VISION = /detect|find|confirm|camera|image|search|look|person/;
+const moodForTool = tool => tool === 'message_person' ? 'speaking' : VISION.test(tool) ? 'searching' : 'working';
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (mood === 'sleeping') setMood('idle'); }, { passive: true });
+
+// --- Data and rendering ------------------------------------------------------
+function save() {
+  try { localStorage.setItem('kuro-chat', JSON.stringify(history)); }
+  catch { localStorage.setItem('kuro-chat', JSON.stringify(history, (k, v) => k === 'images' ? [] : v)); }  // over quota: keep text, drop pictures
+}
+
+let servers = [];
+async function loadServers() {
+  const box = $('#servers');
+  try {
+    servers = await (await fetch('api/tools')).json();
+    if (statusOpen) renderSystems();
+    box.replaceChildren(...servers.map(s => {
+      const d = el('details', 'server');
+      const sum = el('summary');
+      sum.append(el('span', 'dot' + (s.online ? ' on' : '')), el('span', null, `${s.name || new URL(s.url).host} · ${s.online ? s.tools.length + (s.tools.length === 1 ? ' tool' : ' tools') : 'offline'}`));
+      d.append(sum);
+      if (s.error) d.append(el('div', 'server-err', s.error));
+      const ul = el('ul');
+      for (const t of s.tools) { const li = el('li', null, t.name); li.append(el('span', null, t.description.slice(0, 90))); ul.append(li); }
+      d.append(ul);
+      return d;
+    }));
+  } catch (e) { box.textContent = 'Cannot reach the Kuro server: ' + e; }
+}
+
+function renderEmpty() {
+  const wrap = el('div', 'empty enter');
+  const chips = el('div', 'chips');
+  for (const [text, sub] of SUGGESTIONS) {
+    const c = el('button', 'btn btn--secondary chip'); c.type = 'button';
+    const inner = el('span', null, text); inner.append(el('small', null, sub));
+    c.append(inner); c.onclick = () => submit(text); chips.append(c);
+  }
+  wrap.append(face('', true), el('h2', null, 'Hi Kuro!'), el('p', null, 'Tell Kuro what you need. It works out the steps and does them.'), chips);
+  log.replaceChildren(wrap);
+}
+
+function summarize(r) {
+  if (r.text) return r.text;
+  return r.data == null ? '' : JSON.stringify(r.data, null, 1);
+}
+
+function renderStep(step, i, state, remove) {
+  const li = el('li');
+  const row = el('div', 'step-row');
+  const note = el('div', 'note', step.note);
+  note.append(el('code', null, step.tool + (Object.keys(step.args || {}).length ? ' ' + JSON.stringify(step.args) : '')));
+  row.append(el('div', 'num', i + 1), note, el('span', 'status ' + (state.status || ''), state.status || 'queued'));
+  if (remove) {
+    const x = el('button', 'remove', '✕'); x.type = 'button'; x.setAttribute('aria-label', `Remove step ${i + 1}: ${step.note}`);
+    x.onclick = remove; row.append(x);
+  }
+  li.append(row);
+  if (state.result) {
+    const res = el('div', 'result');
+    const text = summarize(state.result);
+    if (text) res.append(el('pre', null, text));
+    for (const src of state.result.images || []) {
+      const b = el('button', 'shot'); b.type = 'button'; b.setAttribute('aria-label', 'Open the picture full size');
+      const img = el('img'); img.src = src; img.alt = `Picture from step ${i + 1}: ${step.note}`;
+      b.append(img); b.onclick = () => { viewer.querySelector('img').src = src; viewer.showModal(); };
+      res.append(b);
+    }
+    li.append(res);
+  }
+  return li;
+}
+
+function renderTask(m) {
+  const card = el('section', 'task');
+  card.setAttribute('aria-label', 'Task for Kuro');
+  const head = el('div', 'task-head');
+  head.append(el('h3', null, 'Task for Kuro'));
+  if (m.plan.repeat) head.append(el('span', 'tag', '↻ Repeats' + (m.loops ? ` · round ${m.loops + 1}` : '')));
+  head.append(el('span', 'task-state', m.outcome || 'Running'));
+  card.append(head);
+  const list = (steps, offset) => {
+    const ol = el('ol', 'steps');
+    steps.forEach((s, j) => ol.append(renderStep(s, offset + j, m.steps[offset + j] || {},
+      m.awaiting && !busy ? () => { steps.splice(j, 1); if (!m.plan.plan.length) cancelTask(m); else { save(); render(); } } : null)));
+    return ol;
+  };
+  card.append(list(m.plan.plan, 0));
+  if (m.plan.on_found.length) card.append(el('div', 'sub', 'When found'), list(m.plan.on_found, m.plan.plan.length));
+  if (m.awaiting) {
+    const actions = el('div', 'task-actions');
+    const go = el('button', 'btn btn--primary', 'Run task'); go.type = 'button'; go.disabled = busy; go.onclick = () => runTask(m);
+    const no = el('button', 'btn btn--secondary', 'Cancel'); no.type = 'button'; no.disabled = busy; no.onclick = () => cancelTask(m);
+    actions.append(go, no); card.append(actions);
+  }
+  return card;
+}
+
+function renderMessage(m, live) {
+  if (m.role === 'user') { const d = el('div', 'msg user'); d.append(el('div', 'bubble', m.content)); return d; }
+  if (m.role === 'face') {
+    const d = el('div', 'msg relayed'), body = el('div', 'body');
+    body.append(el('div', 'name', 'From the robot'), el('div', 'relay', m.content));
+    d.append(face('', live), body);
+    return d;
+  }
+  const d = el('div', 'msg');
+  const body = el('div', 'body');
+  body.append(el('div', 'name', 'Kuro'));
+  if (m.plan) body.append(el('div', 'reply', m.plan.reply));
+  else if (!m.error) body.append(el('div', 'reply', 'Thinking…'));
+  if (m.plan && m.plan.plan.length) body.append(renderTask(m));
+  if (m.error) body.append(el('div', 'error', m.error));
+  d.append(face('', live), body);
+  return d;
+}
+
+function render() {
+  if (!history.length) return renderEmpty();
+  const last = history.length - 1;
+  log.replaceChildren(...history.map((m, i) => renderMessage(m, i === last)));
+  $('#chat').scrollTop = $('#chat').scrollHeight;
+}
+
+// What the planner sees of a past assistant turn: its reply plus step outcomes.
+function asText(m) {
+  if (!m.plan) return m.error || '';
+  const all = [...m.plan.plan, ...m.plan.on_found];
+  const lines = all.map((s, i) => { const st = m.steps[i] || {}; return st.result ? `${s.tool}: ${st.status} ${summarize(st.result).slice(0, 200)}` : null; }).filter(Boolean);
+  return m.plan.reply + (lines.length ? '\n[Task results]\n' + lines.join('\n') : '') + (m.outcome ? `\n[Outcome: ${m.outcome}]` : '');
+}
+
+function setBusy(b) { busy = b; send.disabled = b; stopBtn.hidden = !b; if (!b) $('#now-doing').textContent = 'Nothing'; }
+const askFirst = $('#ask');
+askFirst.checked = localStorage.getItem('kuro-ask') !== 'off';
+askFirst.onchange = () => localStorage.setItem('kuro-ask', askFirst.checked ? 'on' : 'off');
+
+async function submit(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  input.value = ''; input.style.height = '';
+  for (const old of history) if (old.awaiting) { old.awaiting = false; old.outcome = 'Not run'; }
+  history.push({ role: 'user', content: text });
+  const messages = history.map(m => m.role === 'face'
+    ? { role: 'user', content: '[Relayed by Kuro from someone at the robot]: ' + m.content }
+    : { role: m.role, content: m.role === 'user' ? m.content : asText(m) });
+  const m = { role: 'assistant', steps: {}, outcome: null, request: text };
+  history.push(m);
+  setMood('thinking');
+  await stream(m, 'api/chat', { messages, auto_run: !askFirst.checked });
+}
+
+async function runTask(m) {
+  if (busy || !m.awaiting) return;
+  m.awaiting = false; m.outcome = null; m.steps = {};
+  await stream(m, 'api/run', { plan: m.plan, request: m.request });
+}
+
+function cancelTask(m) {
+  m.awaiting = false; m.outcome = 'Cancelled';
+  fetch('api/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request: m.request }) });
+  setMood('idle'); save(); render();
+}
+
+async function stream(m, url, body) {
+  setBusy(true); render();
+  try {
+    const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const reader = resp.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let cut;
+      while ((cut = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, cut); buf = buf.slice(cut + 2);
+        const event = (chunk.match(/^event: (.*)$/m) || [])[1];
+        const data = JSON.parse((chunk.match(/^data: (.*)$/m) || [, '{}'])[1]);
+        handle(m, event, data);
+        render();
+      }
+    }
+  } catch (e) { m.error = 'Lost the connection to Kuro: ' + e.message; }
+  if (!m.outcome) m.outcome = m.error ? 'Error' : 'Complete';
+  setBusy(false);
+  if (m.awaiting) setMood('needs-input');
+  else if (m.error || /failed/.test(m.outcome)) setMood('error', 4000);
+  else if (/Found|Complete/.test(m.outcome)) setMood('happy', 3500);
+  else if (mood !== 'speaking') setMood('idle');
+  save(); render();
+}
+
+function handle(m, event, d) {
+  const st = i => (m.steps[i] ||= {});
+  const all = m.plan ? [...m.plan.plan, ...m.plan.on_found] : [];
+  if (event === 'plan') { m.plan = d; if (!d.plan.length) m.outcome = 'Answered'; setMood('speaking', d.plan.length ? 0 : 2500); }
+  else if (event === 'awaiting_approval') { m.awaiting = true; m.outcome = 'Waiting for your OK'; }
+  else if (event === 'step') {
+    st(d.index).status = 'running'; setMood(moodForTool(all[d.index].tool));
+    $('#now-doing').textContent = all[d.index].note || all[d.index].tool;
+  }
+  else if (event === 'result') {
+    const s = st(d.index); s.result = d; s.status = d.ok ? 'done' : 'failed';
+    noteStatus(all[d.index], d);
+  }
+  else if (event === 'loop') { m.steps = {}; m.loops = (m.loops || 0) + 1; }
+  else if (event === 'found') m.outcome = 'Found it';
+  else if (event === 'failed') m.outcome = 'Stopped: a step failed';
+  else if (event === 'stopped') { st(d.index).status = 'stopped'; m.outcome = 'Stopped by you'; }
+  else if (event === 'error') m.error = d.message;
+}
+
+// --- Wiring ------------------------------------------------------------------
+$('#form').onsubmit = e => { e.preventDefault(); submit(input.value); };
+input.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(input.value); } };
+input.oninput = () => { input.style.height = ''; input.style.height = input.scrollHeight + 'px'; };
+input.onfocus = () => { if (!busy && (mood === 'idle' || mood === 'sleeping')) setMood('needs-input'); };
+input.onblur = () => { if (!busy && mood === 'needs-input') setMood('idle'); };
+stopBtn.onclick = () => fetch('api/stop', { method: 'POST' });
+$('#new').onclick = () => {
+  if (busy) return;
+  history = []; save(); render(); loadServers(); setMood('idle');
+  if (document.body.classList.contains('menu-open')) menu.click();
+};
+const menu = $('#menu');
+menu.onclick = () => {
+  const open = document.body.classList.toggle('menu-open');
+  menu.setAttribute('aria-expanded', open); menu.setAttribute('aria-label', open ? 'Close the capabilities menu' : 'Open the capabilities menu');
+};
+document.querySelector('main').addEventListener('click', e => { if (e.target.tagName === 'MAIN' && document.body.classList.contains('menu-open')) menu.click(); });  // the scrim
+viewer.onclick = () => viewer.close();
+
+// --- "Kuro now" card ----------------------------------------------------------
+function showShot(src) {
+  const b = $('#now-shot'); b.hidden = false; b.querySelector('img').src = src;
+  $('#live-open img').src = src;
+  b.onclick = openLive;
+}
+function showPose(p) {
+  if (!p) return;
+  if (p.region) $('#now-room').textContent = p.region;
+  if (typeof p.x === 'number') $('#now-pose').textContent = `x ${p.x.toFixed(2)} · y ${p.y.toFixed(2)} · yaw ${(+p.yaw || 0).toFixed(2)}`;
+}
+function noteStatus(step, r) {
+  if (r.images && r.images.length) showShot(r.images[r.images.length - 1]);
+  if (r.ok && step.tool === 'navigate_to_region') $('#now-room').textContent = step.args.region;
+  if (r.ok && step.tool === 'get_robot_pose') showPose(r.data);
+}
+async function refreshStatus() {
+  const btn = $('#refresh'); btn.disabled = true; btn.textContent = 'Looking…';
+  try {
+    const s = await (await fetch('api/status')).json();
+    if (s.image) showShot(s.image);
+    if (s.pose) { showPose(s.pose); robotPose = s.pose; drawMap(); } else $('#now-pose').textContent = 'Unavailable';
+  } catch { $('#now-pose').textContent = 'Unavailable'; }
+  btn.disabled = false; btn.textContent = 'Refresh view';
+}
+$('#refresh').onclick = refreshStatus;
+
+// --- Robot status page --------------------------------------------------------
+let lastRobot = null, statusOpen = false, mapInfo = null, mapImage = null, robotPose = null, goTarget = null;
+const mapCanvas = $('#map');
+
+function openStatus() {
+  if (statusOpen) return;
+  statusOpen = true;
+  document.body.classList.add('status-open'); $('#status-page').hidden = false;
+  if (document.body.classList.contains('menu-open')) menu.click();
+  $('#close-status').focus();
+  renderSystems(); loadTasks(); loadServers();
+  if (!mapInfo) loadMap();
+  pollRobot();
+}
+function closeStatus() {
+  statusOpen = false;
+  document.body.classList.remove('status-open'); $('#status-page').hidden = true;
+  render();
+}
+$('#open-status').onclick = openStatus;
+$('#close-status').onclick = closeStatus;
+
+// Nav2 maps are P5 (binary grey) PGM files: a text header, then one byte per pixel.
+function parsePgm(buf) {
+  const bytes = new Uint8Array(buf);
+  const tokens = []; let i = 0;
+  while (tokens.length < 4) {
+    while (/\s/.test(String.fromCharCode(bytes[i]))) i++;
+    if (bytes[i] === 35) { while (bytes[i] !== 10) i++; continue; }  // # comment
+    let t = ''; while (!/\s/.test(String.fromCharCode(bytes[i]))) t += String.fromCharCode(bytes[i++]);
+    tokens.push(t);
+  }
+  const [magic, w, h, max] = [tokens[0], +tokens[1], +tokens[2], +tokens[3]];
+  if (magic !== 'P5' || max > 255) throw new Error('Only 8-bit P5 maps are supported');
+  const px = bytes.subarray(i + 1), img = new ImageData(w, h);
+  for (let k = 0; k < w * h; k++) { const v = px[k]; img.data.set([v, v, v, 255], k * 4); }
+  const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(img, 0, 0);
+  return c;
+}
+
+async function loadMap() {
+  const note = $('#map-empty');
+  try {
+    mapInfo = await (await fetch('api/map')).json();
+    if (mapInfo.available && mapInfo.has_image) mapImage = parsePgm(await (await fetch('api/map.pgm')).arrayBuffer());
+  } catch (e) { mapInfo = { available: false, error: e.message }; }
+  if (!mapImage) {
+    mapCanvas.hidden = true; note.hidden = false;
+    note.textContent = mapInfo.error ? 'Could not load the map: ' + mapInfo.error : 'No map copied yet. Put map.yaml, map.pgm and waypoints.xml from robot-base ~/maps into kuro-chat/maps/.';
+  }
+  const list = $('#go-list');
+  list.replaceChildren(...(mapInfo.waypoints || []).map(w => {
+    const b = el('button', 'btn btn--secondary btn--small', w.name.replace(/_/g, ' ')); b.type = 'button';
+    b.onclick = () => askGo(w.name); return b;
+  }));
+  drawMap();
+}
+
+// map metres -> canvas pixels (the image's row 0 is the top, the map's y axis points up)
+function toPx(x, y) {
+  const s = mapCanvas.width / mapImage.width;
+  return [(x - mapInfo.origin[0]) / mapInfo.resolution * s, mapCanvas.height - (y - mapInfo.origin[1]) / mapInfo.resolution * s];
+}
+function drawMap() {
+  if (!mapImage) return;
+  const dpr = window.devicePixelRatio || 1, w = mapCanvas.clientWidth || 600;
+  mapCanvas.width = w * dpr; mapCanvas.height = w * dpr * mapImage.height / mapImage.width;
+  const g = mapCanvas.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.drawImage(mapImage, 0, 0, mapCanvas.width, mapCanvas.height);
+  g.font = `600 ${12 * dpr}px Inter, sans-serif`; g.textAlign = 'center';
+  for (const wp of mapInfo.waypoints || []) {
+    const [x, y] = toPx(wp.x, wp.y), hot = wp.name === goTarget;
+    g.fillStyle = hot ? '#d9506f' : '#f28fa6'; g.strokeStyle = '#1d2b4f'; g.lineWidth = 2 * dpr;
+    g.beginPath(); g.arc(x, y, (hot ? 8 : 6) * dpr, 0, 7); g.fill(); g.stroke();
+    g.fillStyle = '#1d2b4f'; g.fillText(wp.name.replace(/_.*/, ''), x, y - 12 * dpr);
+  }
+  if (robotPose && typeof robotPose.x === 'number') {
+    const [x, y] = toPx(robotPose.x, robotPose.y), yaw = +robotPose.yaw || 0, r = 9 * dpr;
+    g.fillStyle = '#7ee8f2'; g.strokeStyle = '#1d2b4f'; g.lineWidth = 2.5 * dpr;
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.stroke();
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(yaw) * r * 2, y - Math.sin(yaw) * r * 2); g.stroke();
+  }
+}
+let lastHeight = innerHeight;
+window.addEventListener('resize', () => {
+  if (statusOpen) drawMap();
+  if (document.activeElement === input) {
+    if (innerHeight < lastHeight) $('#chat').scrollTop = $('#chat').scrollHeight;  // keyboard opened: keep the latest message in view
+    else if (innerHeight - lastHeight > 150 && innerWidth < 900) input.blur();     // phone keyboard closed: show the switch row again
+  }
+  lastHeight = innerHeight;
+});
+mapCanvas.onclick = e => {
+  if (!mapImage) return;
+  const box = mapCanvas.getBoundingClientRect(), dpr = mapCanvas.width / box.width;
+  const cx = (e.clientX - box.left) * dpr, cy = (e.clientY - box.top) * dpr;
+  let best = null, bestD = 22 * dpr;
+  for (const wp of mapInfo.waypoints || []) { const [x, y] = toPx(wp.x, wp.y), d = Math.hypot(x - cx, y - cy); if (d < bestD) { best = wp; bestD = d; } }
+  if (best) askGo(best.name);
+};
+
+// Picking a waypoint is the approval: one confirm here, then it runs like any task and shows in the chat.
+function askGo(name) {
+  const box = $('#go-confirm'); goTarget = name; drawMap();
+  const go = el('button', 'btn btn--primary btn--small', 'Drive there'); go.type = 'button'; go.disabled = busy;
+  const no = el('button', 'btn btn--secondary btn--small', 'Cancel'); no.type = 'button';
+  box.replaceChildren(el('span', null, busy ? `Kuro is busy. Stop the current task before driving to ${name}.` : `Drive Kuro to ${name.replace(/_/g, ' ')}?`), go, no);
+  box.hidden = false;
+  no.onclick = () => { box.hidden = true; goTarget = null; drawMap(); };
+  go.onclick = () => {
+    box.hidden = true;
+    const text = `Drive to ${name}`;
+    history.push({ role: 'user', content: text });
+    const m = { role: 'assistant', steps: {}, outcome: null, request: text, awaiting: true,
+      plan: { reply: `Driving to ${name}.`, repeat: false, on_found: [], plan: [{ tool: 'navigate_to_region', args: { region: name }, note: `Drive to ${name}`, stop_if_success: false }] } };
+    history.push(m); save();
+    runTask(m).then(() => { goTarget = null; drawMap(); loadTasks(); refreshStatus(); });
+  };
+  go.focus();
+}
+
+function fact(dl, label, value, unknown) {
+  const dd = el('dd', unknown ? 'unknown' : null); if (value instanceof Node) dd.append(value); else dd.textContent = value;
+  dl.append(el('dt', null, label), dd);
+}
+function renderKuro(r) {
+  const dl = $('#kuro-facts'); dl.replaceChildren();
+  const p = r && r.pose, v = r && r.vision, b = r && r.battery;
+  fact(dl, 'Room', (p && p.region) || $('#now-room').textContent);
+  fact(dl, 'Position', p ? `x ${(+p.x).toFixed(2)} m · y ${(+p.y).toFixed(2)} m` : 'Unavailable', !p);
+  fact(dl, 'Heading', p ? `${Math.round((+p.yaw || 0) * 180 / Math.PI)}°` : 'Unavailable', !p);
+  if (b && typeof b.percent === 'number') {
+    const wrap = el('span'), meter = el('span', 'meter'), bar = el('i');
+    bar.style.width = b.percent + '%'; if (b.percent < 25) bar.style.background = 'var(--bad)';
+    const left = b.estimated ? ` · about ${b.minutes_left >= 60 ? Math.floor(b.minutes_left / 60) + ' h ' : ''}${b.minutes_left % 60} min left (timer)` : '';
+    meter.append(bar); wrap.append(meter, `${b.estimated ? '~' : ''}${Math.round(b.percent)}%${b.charging ? ' · charging' : ''}${left}`);
+    if (b.estimated) {
+      const reset = el('button', 'btn btn--secondary btn--small battery-reset', 'Battery swapped'); reset.type = 'button';
+      reset.onclick = async () => { if (confirm('Restart the battery timer at 100%?')) renderKuro({ ...lastRobot, battery: await (await fetch('api/battery/reset', { method: 'POST' })).json() }); };
+      wrap.append(reset);
+    }
+    fact(dl, 'Battery', wrap);
+  } else fact(dl, 'Battery', 'Not wired yet', true);
+  fact(dl, 'Holding', v ? (v.holding || 'Nothing') : 'Unavailable', !v);
+  fact(dl, 'Neck', v && (v.neck_view || v.neck) ? String(v.neck_view || v.neck).replace('_', ' ') : 'Unavailable', !(v && (v.neck_view || v.neck)));
+  fact(dl, 'Doing', $('#now-doing').textContent);
+  fact(dl, 'Mood', MOOD_TEXT[mood] || mood);
+}
+
+function renderSystems() {
+  const ul = $('#sys'); ul.replaceChildren();
+  for (const s of servers) {
+    const li = el('li'); li.append(el('span', 'dot' + (s.online ? ' on' : '')), el('span', null, s.name || new URL(s.url).host),
+      el('small', null, s.online ? `${s.tools.length} ${s.tools.length === 1 ? 'tool' : 'tools'}` : 'offline'));
+    ul.append(li);
+    if (s.error) ul.append(el('li', 'err', s.error.slice(0, 160)));
+  }
+  let lastError = null;  // newest failed step in this chat
+  for (const m of history) {
+    if (m.error) lastError = m.error;
+    if (m.plan) [...m.plan.plan, ...m.plan.on_found].forEach((s, i) => { const r = (m.steps || {})[i]; if (r && r.status === 'failed' && r.result) lastError = `${s.tool}: ${summarize(r.result).slice(0, 160)}`; });
+  }
+  const li = el('li'); li.append(el('span', 'dot' + (lastError ? '' : ' on')), el('span', null, 'Last error'), el('small', null, lastError ? '' : 'None'));
+  ul.append(li);
+  if (lastError) ul.append(el('li', 'err', lastError));
+}
+
+async function loadTasks() {
+  const ul = $('#tasks');
+  try {
+    const tasks = await (await fetch('api/tasks?n=10')).json();
+    if (!tasks.length) { ul.replaceChildren(el('li', 'empty-note', 'No tasks run yet.')); return; }
+    ul.replaceChildren(...tasks.map(t => {
+      const li = el('li'), b = el('button'); b.type = 'button';
+      const ok = t.outcome === 'done' || t.outcome === 'found';
+      const time = el('time', null, t.time.slice(11, 16)); time.dateTime = t.time;
+      b.append(el('span', 'dot' + (ok ? ' on' : '')), el('span', 'req', t.request || '(no request text)'), el('span', 'status ' + (ok ? 'done' : 'failed'), t.outcome), time);
+      b.onclick = () => showInChat(t.request);
+      li.append(b); return li;
+    }));
+  } catch { ul.replaceChildren(el('li', 'empty-note', 'Task log unavailable.')); }
+}
+function showInChat(request) {
+  closeStatus();
+  const i = history.findLastIndex(m => m.role === 'user' && m.content === request);
+  const node = i >= 0 && log.children[i];
+  if (node) { node.scrollIntoView({ block: 'center' }); node.classList.add('flash'); setTimeout(() => node.classList.remove('flash'), 1600); }
+}
+
+// While the page is open and visible: pose, battery and arm once a second.
+async function pollRobot() {
+  while (statusOpen) {
+    if (!document.hidden) {
+      try {
+        const r = await (await fetch('api/robot')).json();
+        lastRobot = r; robotPose = r.pose; showPose(r.pose); renderKuro(r); drawMap(); renderSystems();
+      } catch { renderKuro(null); }
+    }
+    await new Promise(ok => setTimeout(ok, 1000));
+  }
+}
+
+// Live view: fetch a new frame about twice a second while the viewer is open, one request at a time.
+let liveRun = 0;
+async function openLive() {
+  const run = ++liveRun, img = viewer.querySelector('img'), badge = viewer.querySelector('.live-badge');
+  const first = $('#live-open img').src || $('#now-shot img').src;
+  if (first) img.src = first;
+  badge.hidden = false; viewer.showModal();
+  while (viewer.open && run === liveRun) {
+    const started = Date.now();
+    try {
+      const s = await (await fetch('api/status?parts=image')).json();
+      if (s.image && viewer.open && run === liveRun) { img.src = s.image; showShot(s.image); badge.textContent = '● Live'; }
+      else if (!s.image) badge.textContent = 'Camera unavailable';
+    } catch { badge.textContent = 'Connection lost'; }
+    await new Promise(ok => setTimeout(ok, Math.max(0, 500 - (Date.now() - started))));
+  }
+}
+viewer.addEventListener('close', () => { liveRun++; viewer.querySelector('.live-badge').hidden = true; });
+$('#live-open').onclick = openLive;
+
+// --- Voice input: record, transcribe on the server, send ---------------------------
+// In the Android app the phone records natively: plain http is not a secure context, so the browser mic is off there.
+const mic = $('#mic'), app = window.KuroAndroid;
+function micState(on) {
+  mic.setAttribute('aria-pressed', on); mic.setAttribute('aria-label', on ? 'Stop recording and send' : 'Speak your message');
+  if (on) { input.placeholder = 'Listening… tap the mic again to send'; setMood('needs-input'); }
+}
+async function transcribe(blob) {
+  input.placeholder = 'Writing down what you said…'; setMood('thinking');
+  try {
+    const resp = await fetch('api/transcribe', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+    if (!resp.ok) throw new Error(await resp.text());
+    const { text } = await resp.json();
+    input.placeholder = 'Ask Kuro to do something';
+    if (text) submit(text); else setMood('idle');
+  } catch (e) { input.placeholder = 'Could not transcribe: ' + e.message; setMood('error', 3000); }
+}
+if (app) {
+  const settings = $('#server-settings'); settings.hidden = false; settings.onclick = () => app.openSettings();
+  mic.hidden = false;
+  let recording = false;
+  window.kuroMicPermission = ok => {
+    if (ok) mic.click();
+    else input.placeholder = 'Microphone not allowed. Turn it on in Android settings for Kuro';
+  };
+  mic.onclick = () => {
+    if (recording) {
+      recording = false; micState(false);
+      const b64 = app.stopRecording();
+      if (!b64) { input.placeholder = 'Nothing was recorded. Try again'; setMood('idle'); return; }
+      transcribe(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: 'audio/mp4' }));
+      return;
+    }
+    const err = app.startRecording();
+    if (err === 'permission') { input.placeholder = 'Allow the microphone to talk to Kuro'; return; }
+    if (err) { input.placeholder = err; return; }
+    recording = true; micState(true);
+  };
+} else if (navigator.mediaDevices && window.MediaRecorder) {
+  mic.hidden = false;
+  let recorder = null;
+  mic.onclick = async () => {
+    if (recorder) { recorder.stop(); return; }
+    let media;
+    try { media = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { input.placeholder = 'Microphone blocked: ' + e.message; return; }
+    const chunks = [];
+    recorder = new MediaRecorder(media);
+    recorder.ondataavailable = e => chunks.push(e.data);
+    recorder.onstop = () => {
+      media.getTracks().forEach(t => t.stop());
+      const type = recorder.mimeType || 'audio/webm';
+      recorder = null; micState(false);
+      transcribe(new Blob(chunks, { type }));
+    };
+    recorder.start();
+    micState(true);
+  };
+} else {
+  // Browsers only allow the microphone on https:// or localhost.
+  mic.title = 'Voice input needs https:// or localhost';
+}
+
+// Android back button: close the top layer. Returns true if something was closed.
+window.kuroBack = () => {
+  if (viewer.open) { viewer.close(); return true; }
+  if (document.body.classList.contains('menu-open')) { menu.click(); return true; }
+  if (!$('#go-confirm').hidden) { $('#go-confirm').hidden = true; goTarget = null; drawMap(); return true; }
+  if (statusOpen) { closeStatus(); return true; }
+  return false;
+};
+
+// Messages someone at the robot asked Kuro to send here. Replies to message_person show in their task step.
+// The server pings every 15 s. A phone that lost its link (Jetson rebooted, Tailscale dropped) never hears the
+// connection close, so reopen the stream when the pings stop, or when the browser gives up on it.
+let events = null, heard = 0;
+function listen() {
+  if (events) events.close();
+  heard = Date.now();
+  events = new EventSource('api/events');
+  events.addEventListener('face', onFace);
+  events.addEventListener('ping', () => heard = Date.now());
+  events.onopen = () => heard = Date.now();
+}
+setInterval(() => { if (events.readyState === EventSource.CLOSED || Date.now() - heard > 40000) listen(); }, 5000);
+function onFace(e) {
+  heard = Date.now();
+  const { id, text, reply_to } = JSON.parse(e.data);
+  // Seen ids live apart from the chat, so clearing the chat does not bring replayed messages back.
+  const seen = JSON.parse(localStorage.getItem('kuro-seen') || '[]');
+  if (reply_to || seen.includes(id)) return;
+  localStorage.setItem('kuro-seen', JSON.stringify([...seen, id].slice(-200)));
+  history.push({ role: 'face', id, content: text });
+  save(); render();
+  if (!busy) setMood('happy', 3000);
+}
+listen();
+window.setMood = setMood;  // handy for demos: setMood('happy') in the console
+
+render();
+setMood('idle');
+loadServers();
+refreshStatus();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+[Unit]
+Description=Kuro Command Chat (web chat for the Kuro robot)
+After=network-online.target
+
+[Service]
+ExecStart=%h/kuro-chat/run.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
